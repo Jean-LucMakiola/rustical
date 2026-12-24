@@ -2,6 +2,8 @@ use crate::Error;
 use crate::calendar::CalendarResourceService;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
+use axum_extra::TypedHeader;
+use axum_extra::headers::Host;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use rustical_dav::privileges::UserPrivilege;
 use rustical_dav::resource::Resource;
@@ -20,6 +22,7 @@ use tracing::instrument;
 pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,
+    host: Option<TypedHeader<Host>>,
     State(resource_service): State<CalendarResourceService<C, DP>>,
     body: String,
 ) -> Result<Response, Error> {
@@ -73,8 +76,11 @@ pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
         .upsert_subscription(subscription)
         .await?;
 
-    // TODO: make nicer
-    let location = format!("/push_subscription/{sub_id}");
+    // Send an absolute URL since DAVx5 does not resolve a relative Location against the request URL
+    let location = match host {
+        Some(TypedHeader(host)) => format!("https://{host}/push_subscription/{sub_id}"),
+        None => format!("/push_subscription/{sub_id}"),
+    };
     Ok((
         StatusCode::CREATED,
         HeaderMap::from_iter([
