@@ -121,8 +121,11 @@ Limits:
 ## Deleting and undoing
 
 What someone deletes through a share goes to the owner's trash bin. Who deleted it last can undo
-that in the app, nobody else who shares the calendar can. The owner can restore everything in the
-trash bin except private items of others. What the owner deletes, only the owner can restore.
+that in the app, if the app has an undo. Nobody else who shares the calendar can, and what the owner
+deletes, only the owner can bring back.
+
+The web frontend restores whole calendars and address books, but not single items. Once the undo is
+gone, only the administrator can get an item back, from the database or a backup.
 
 While a deleted or hidden item exists, an item with the same UID cannot be added through the share
 (`409`). Clients create unique UIDs, so this only happens with imports and copies.
