@@ -1125,19 +1125,20 @@ async fn test_groups_own_and_receive_shares() {
 
 #[rstest]
 #[tokio::test]
-async fn test_push_subscriptions_expire_within_a_week() {
+async fn test_push_subscriptions_of_shares_expire_within_a_week() {
     let (_context, app) = setup().await;
     let far = PUSH_REGISTER.replace(
         "</subscription>",
         "</subscription><expires>Fri, 01 Jan 2100 00:00:00 GMT</expires>",
     );
-    for (uri, auth) in [(OWN_CAL, USER), (BOB_CAL, BOB), (BOB_BOOK, BOB)] {
+    // Own collections get the general maximum
+    for (uri, auth, days) in [(OWN_CAL, USER, 30), (BOB_CAL, BOB, 7), (BOB_BOOK, BOB, 7)] {
         let answer = ok(&app, "POST", uri, auth, &far).await;
         let expires = answer.headers.get("Expires").unwrap().to_str().unwrap();
         let expires = chrono::DateTime::parse_from_rfc2822(expires).unwrap();
         assert!(
             expires
-                <= chrono::Utc::now() + chrono::Duration::days(7) + chrono::Duration::minutes(1),
+                <= chrono::Utc::now() + chrono::Duration::days(days) + chrono::Duration::minutes(1),
             "{uri}: {expires}"
         );
     }
