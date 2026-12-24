@@ -1,5 +1,6 @@
 use super::ChangeOperation;
 use crate::BEGIN_IMMEDIATE;
+use crate::share_store::addressbook_name_shared;
 use async_trait::async_trait;
 use caldata::parser::ParserError;
 use rustical_ical::AddressObject;
@@ -143,7 +144,7 @@ impl SqliteAddressbookStore {
     }
 
     // Logs an operation to an address object
-    async fn log_object_operation(
+    pub(crate) async fn log_object_operation(
         tx: &mut Transaction<'_, Sqlite>,
         principal: &str,
         addressbook_id: &str,
@@ -654,6 +655,10 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
             .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(crate::Error::from)?;
+        // The name may not be taken by an addressbook shared with this principal
+        if addressbook_name_shared(&mut tx, &addressbook.principal, &addressbook.id).await? {
+            return Err(Error::AlreadyExists);
+        }
         Self::insert_addressbook_impl(&mut *tx, &addressbook).await?;
         let birthday_cal = Self::default_birthday_calendar(addressbook);
         Self::insert_birthday_calendar_impl(&mut *tx, &birthday_cal).await?;
@@ -852,6 +857,9 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
             return Err(Error::AlreadyExists);
         }
         if existing.is_none() {
+            if addressbook_name_shared(&mut tx, &addressbook.principal, &addressbook.id).await? {
+                return Err(Error::AlreadyExists);
+            }
             Self::insert_addressbook_impl(&mut *tx, &addressbook).await?;
         }
 

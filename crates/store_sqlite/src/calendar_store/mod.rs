@@ -1,5 +1,6 @@
 use super::ChangeOperation;
 use crate::BEGIN_IMMEDIATE;
+use crate::share_store::calendar_name_shared;
 use async_trait::async_trait;
 use caldata::parser::ParserError;
 use chrono::{DateTime, TimeDelta};
@@ -109,6 +110,34 @@ impl From<CalendarRow> for Calendar {
     }
 }
 
+/// The columns of a calendar object row that are derived from the object
+pub struct ObjectColumns<'a> {
+    pub uid: &'a str,
+    pub ics: &'a str,
+    pub first_occurence: Option<chrono::NaiveDate>,
+    pub last_occurence: Option<DateTime<caldata::types::Tz>>,
+    pub etag: String,
+    pub object_type: u8,
+}
+
+impl<'a> ObjectColumns<'a> {
+    pub fn of(object: &'a CalendarObject) -> Self {
+        Self {
+            uid: object.get_uid(),
+            ics: object.get_ics(),
+            first_occurence: object
+                .get_inner()
+                .get_inner()
+                .get_first_occurence()
+                .as_ref()
+                .map(DateTime::date_naive),
+            last_occurence: object.get_inner().get_inner().get_last_occurence(),
+            etag: object.get_etag(),
+            object_type: object.get_object_type() as u8,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SqliteCalendarStore {
     db: SqlitePool,
@@ -131,7 +160,7 @@ impl SqliteCalendarStore {
     }
 
     // Logs an operation to the events
-    async fn log_object_operation(
+    pub(crate) async fn log_object_operation(
         tx: &mut Transaction<'_, Sqlite>,
         principal: &str,
         cal_id: &str,
@@ -616,17 +645,14 @@ impl SqliteCalendarStore {
         object: &CalendarObject,
         overwrite: bool,
     ) -> Result<(), Error> {
-        let (uid, ics) = (object.get_uid(), object.get_ics());
-
-        let first_occurence = object
-            .get_inner()
-            .get_inner()
-            .get_first_occurence()
-            .as_ref()
-            .map(DateTime::date_naive);
-        let last_occurence = object.get_inner().get_inner().get_last_occurence();
-        let etag = object.get_etag();
-        let object_type = object.get_object_type() as u8;
+        let ObjectColumns {
+            uid,
+            ics,
+            first_occurence,
+            last_occurence,
+            etag,
+            object_type,
+        } = ObjectColumns::of(object);
 
         (if overwrite {
             // Not REPLACE: with the UNIQUE uid constraint it would silently delete a different object
@@ -897,7 +923,18 @@ impl CalendarReadStore for SqliteCalendarStore {
 impl CalendarWriteStore for SqliteCalendarStore {
     #[instrument]
     async fn insert_calendar(&self, calendar: Calendar) -> Result<(), Error> {
-        Self::insert_calendar_impl(&self.db, calendar).await
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+        // The name may not be taken by a calendar shared with this principal
+        if calendar_name_shared(&mut tx, &calendar.principal, &calendar.id).await? {
+            return Err(Error::AlreadyExists);
+        }
+        Self::insert_calendar_impl(&mut *tx, calendar).await?;
+        tx.commit().await.map_err(crate::Error::from)?;
+        Ok(())
     }
 
     #[instrument]
@@ -973,6 +1010,9 @@ impl CalendarWriteStore for SqliteCalendarStore {
             return Err(Error::AlreadyExists);
         }
         if existing_cal.is_none() {
+            if calendar_name_shared(&mut tx, &calendar.principal, &calendar.id).await? {
+                return Err(Error::AlreadyExists);
+            }
             Self::insert_calendar_impl(&mut *tx, calendar.clone()).await?;
         }
 

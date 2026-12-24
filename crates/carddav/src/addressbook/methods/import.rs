@@ -7,7 +7,7 @@ use axum::{
 use caldata::VcardParser;
 use http::StatusCode;
 use rustical_dav_push::DavPushStore;
-use rustical_store::{Addressbook, AddressbookStore, auth::Principal};
+use rustical_store::{Addressbook, AddressbookStore, access, auth::Principal};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -18,9 +18,7 @@ pub async fn route_import<AS: AddressbookStore, DP: DavPushStore>(
     State(resource_service): State<AddressbookResourceService<AS, DP>>,
     body: String,
 ) -> Result<Response, Error> {
-    if !user.is_principal(&principal) {
-        return Err(Error::Unauthorized);
-    }
+    access::check_home(&user, &principal)?;
 
     let parser = VcardParser::from_slice(body.as_bytes());
 
