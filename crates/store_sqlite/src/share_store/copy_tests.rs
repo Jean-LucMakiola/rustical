@@ -321,8 +321,8 @@ async fn test_sync_reports_hidden_as_removed() {
     let context = setup().await;
     owner_put(&context, "a", object("a", "SUMMARY:A\r\n")).await;
     let resolved = copy(Access::Read);
-    let (_, _, token) =
-        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, 0)
+    let (_, _, _, token) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, 0)
             .await
             .unwrap();
     owner_put(
@@ -331,8 +331,8 @@ async fn test_sync_reports_hidden_as_removed() {
         object("a", "CLASS:CONFIDENTIAL\r\nSUMMARY:A\r\n"),
     )
     .await;
-    let (changed, removed, _) =
-        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, token)
+    let (_, changed, removed, _) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, token)
             .await
             .unwrap();
     assert!(changed.is_empty());
@@ -525,10 +525,10 @@ async fn test_alarms_are_personal() {
         shared::query(&context.cal_store, &views, CalendarQuery::default())
             .await
             .unwrap(),
-        shared::sync_changes(&context.cal_store, &views, 0)
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, 0)
             .await
             .unwrap()
-            .0,
+            .1,
     ] {
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].1.get_ics(), ics_of(&context, SHAREE, "n").await);
@@ -1606,8 +1606,8 @@ async fn test_visibility_change_while_unshared_reaches_the_old_token() {
         .0
     };
     let resolved = resolve(context.clone()).await;
-    let (changed, _, token) =
-        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, 0)
+    let (_, changed, _, token) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, 0)
             .await
             .unwrap();
     assert!(
@@ -1628,8 +1628,8 @@ async fn test_visibility_change_while_unshared_reaches_the_old_token() {
     assert_eq!(share.name, "cal_shared_by_user");
 
     let resolved = resolve(context.clone()).await;
-    let (changed, removed, _) =
-        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, token)
+    let (_, changed, removed, _) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, token)
             .await
             .unwrap();
     assert!(changed.is_empty());

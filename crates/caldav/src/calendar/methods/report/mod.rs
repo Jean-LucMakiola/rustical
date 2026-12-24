@@ -130,13 +130,14 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
     resolved.check(Need::Read)?;
     let read_only = calendar.read_only;
     let cal_store = service.cal_store.as_ref();
-    let views = Views::load(service.share_store.as_ref(), resolved).await?;
+    let share_store = service.share_store.as_ref();
 
     let request = ReportRequest::parse_str(&body)?;
     let props = request.props();
 
     Ok(match &request {
         ReportRequest::CalendarQuery(cal_query) => {
+            let views = Views::load(share_store, resolved).await?;
             let objects = get_objects_calendar_query(cal_query, &views, cal_store).await?;
             objects_response(
                 objects,
@@ -152,6 +153,7 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
             )?
         }
         ReportRequest::CalendarMultiget(cal_multiget) => {
+            let views = Views::load(share_store, resolved).await?;
             let (objects, not_found) = get_objects_calendar_multiget_presented(
                 cal_multiget,
                 &uri,
@@ -181,7 +183,8 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
                 &puri,
                 &user,
                 &principal,
-                &views,
+                share_store,
+                resolved,
                 read_only,
                 cal_store,
             )

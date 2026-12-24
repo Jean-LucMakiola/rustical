@@ -7,6 +7,7 @@ use crate::CalendarObject;
 use caldata::ContentLineParser;
 use caldata::generator::Emitter;
 use caldata::parser::{ContentLine, ContentLineParams};
+use chrono::{NaiveDateTime, TimeZone};
 use std::collections::{BTreeMap, HashSet};
 use tracing::warn;
 
@@ -177,10 +178,18 @@ impl Component {
         })
     }
 
+    /// The occurrence this component stands for, in UTC if its time zone is known: clients
+    /// write the same RECURRENCE-ID in different forms
     fn recurrence_id(&self) -> Option<String> {
-        self.properties("RECURRENCE-ID")
-            .next()
-            .map(|line| line.value.clone())
+        let line = self.properties("RECURRENCE-ID").next()?;
+        let value = line.value.trim();
+        let utc = || {
+            let timezone: chrono_tz::Tz = line.params.get_tzid()?.parse().ok()?;
+            let local = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok()?;
+            let utc = timezone.from_local_datetime(&local).earliest()?.to_utc();
+            Some(utc.format("%Y%m%dT%H%M%SZ").to_string())
+        };
+        Some(utc().unwrap_or_else(|| value.to_owned()))
     }
 
     fn alarms(&self) -> Vec<Item> {
@@ -694,6 +703,20 @@ mod tests {
             seen.get_ics(),
             series(&alarm("Mine"), &[(first, ""), (second, &alarm("Mine"))]).get_ics()
         );
+
+        // The series rewritten in another time zone: still the same occurrences
+        let zone = "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\n\
+             DTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+             END:STANDARD\r\nEND:VTIMEZONE\r\n";
+        let zoned = stored
+            .get_ics()
+            .replacen("BEGIN:VEVENT", &format!("{zone}BEGIN:VEVENT"), 1)
+            .replace("DTSTART:2026", "DTSTART;TZID=Europe/Berlin:2026")
+            .replace("RECURRENCE-ID:", "RECURRENCE-ID;TZID=Europe/Berlin:")
+            .replace("T100000Z", "T110000");
+        let zoned = CalendarObject::from_ics(zoned).unwrap();
+        let seen = personal_view(&zoned, policy, false, Some(&alarms)).unwrap();
+        assert_eq!(seen.get_ics().matches("Mine").count(), 2);
 
         // Never on less than the full object, and unreadable alarms hide nothing
         let private = CalendarObject::from_ics(ics("CLASS:PRIVATE\r\nSUMMARY:x\r\n")).unwrap();

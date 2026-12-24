@@ -144,16 +144,20 @@ pub async fn object(
     views.present(object_id, object).ok_or(Error::NotFound)
 }
 
-/// Changes since `synctoken`: objects that are hidden now count as removed
+/// Changes since `synctoken`: objects that are hidden now count as removed.
+///
+/// The personal data is read after the changes: what is written in between is newer than the
+/// returned token and comes with the next sync. The other way round it would be lost.
 pub async fn sync_changes(
     store: &dyn CalendarStore,
-    views: &Views,
+    shares: &dyn ShareStore,
+    resolved: &Resolved,
     synctoken: i64,
-) -> Result<(Vec<(String, CalendarObject)>, Vec<String>, i64), Error> {
-    let resolved = &views.resolved;
+) -> Result<(Views, Vec<(String, CalendarObject)>, Vec<String>, i64), Error> {
     let (changed, mut removed, synctoken) = store
         .sync_changes(resolved.owner(), resolved.id(), synctoken)
         .await?;
+    let views = Views::load(shares, resolved).await?;
     let mut visible = Vec::with_capacity(changed.len());
     for (id, object) in changed {
         match views.present(&id, object) {
@@ -161,7 +165,7 @@ pub async fn sync_changes(
             None => removed.push(id),
         }
     }
-    Ok((visible, removed, synctoken))
+    Ok((views, visible, removed, synctoken))
 }
 
 /// The prefiltered objects of a calendar-query. Filters must run on what this returns (the

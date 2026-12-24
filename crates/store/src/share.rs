@@ -282,8 +282,9 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
     /// ([`Error::Forbidden`]): only a fully visible, live object can be replaced (its UID
     /// unchanged, the owner's alarms kept); a new object needs a name and a UID unused in the
     /// calendar, also in the trash bin. An object the sharee itself moved to the trash bin is
-    /// live again when written (undo), also under a new name. The alarms sent are stored as the sharee's own. The conditions are checked against the sharee's view. Returns the
-    /// `ETag` of that view if what is stored is what was sent.
+    /// live again when written (undo), also under a new name. The alarms sent are stored as the
+    /// sharee's own. The conditions are checked against the sharee's view. Returns the `ETag`
+    /// of that view if what is stored is what was sent.
     async fn put_copy_object(
         &self,
         owner: &str,

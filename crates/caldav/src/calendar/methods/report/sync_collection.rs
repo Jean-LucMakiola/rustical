@@ -15,9 +15,10 @@ use rustical_dav::{
     },
 };
 use rustical_store::{
-    CalendarStore,
+    CalendarStore, ShareStore,
+    access::Resolved,
     auth::Principal,
-    shared::{self, Views},
+    shared,
     synctoken::{format_synctoken, parse_synctoken},
 };
 
@@ -28,7 +29,8 @@ pub async fn handle_sync_collection<C: CalendarStore>(
     puri: &impl PrincipalUri,
     user: &Principal,
     principal: &str,
-    views: &Views,
+    share_store: &dyn ShareStore,
+    resolved: &Resolved,
     read_only: bool,
     cal_store: &C,
 ) -> Result<MultistatusElement<CalendarObjectPropWrapper, String>, Error> {
@@ -41,8 +43,8 @@ pub async fn handle_sync_collection<C: CalendarStore>(
         parse_synctoken(sync_token).ok_or(rustical_dav::Error::InvalidSyncToken)?
     };
     // Through a share an object that became hidden counts as removed
-    let (new_objects, mut deleted_objects, new_synctoken) =
-        shared::sync_changes(cal_store, views, old_synctoken).await?;
+    let (views, new_objects, mut deleted_objects, new_synctoken) =
+        shared::sync_changes(cal_store, share_store, resolved, old_synctoken).await?;
     // RFC 6578 section 3.4: the initial sync reports no removed members
     if initial_sync {
         deleted_objects.clear();
@@ -53,15 +55,8 @@ pub async fn handle_sync_collection<C: CalendarStore>(
         let path = format!("{path}/{}.ics", rfc_3986_percent_encode(&object_id));
         let level = views.level(&object_id, &object);
         responses.push(
-            CalendarObjectResource::new(
-                object,
-                object_id,
-                principal,
-                views.resolved(),
-                read_only,
-                level,
-            )
-            .propfind(&path, &sync_collection.prop, None, puri, user)?,
+            CalendarObjectResource::new(object, object_id, principal, resolved, read_only, level)
+                .propfind(&path, &sync_collection.prop, None, puri, user)?,
         );
     }
 
