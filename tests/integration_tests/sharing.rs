@@ -798,7 +798,7 @@ async fn test_writes_through_a_share() {
     .await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
 
-    // A sharee may make an object of the owner invisible to itself
+    // A sharee cannot hide an object of the owner; when the owner does, it is gone for the sharee
     let start = call(
         &app,
         "REPORT",
@@ -826,11 +826,16 @@ async fn test_writes_through_a_share() {
         &event_with("mine-uid", "CLASS:CONFIDENTIAL\r\nSUMMARY:Mine\r\n"),
     )
     .await;
-    assert_eq!(answer.status, StatusCode::CREATED);
-    assert!(
-        answer.headers.get("ETag").is_none(),
-        "nothing visible to tag"
-    );
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    ok(&app, "GET", &format!("{BOB_CAL}/mine.ics"), BOB, "").await;
+    ok(
+        &app,
+        "PUT",
+        &format!("{OWN_CAL}/mine.ics"),
+        USER,
+        &event_with("mine-uid", "CLASS:CONFIDENTIAL\r\nSUMMARY:Mine\r\n"),
+    )
+    .await;
     assert_eq!(
         call(
             &app,

@@ -342,6 +342,27 @@ impl Classes {
         matches!(self, Self::Readable { .. })
     }
 
+    /// Whether both have the same effective CLASS, so the same level under every policy. A missing
+    /// CLASS is PUBLIC, as everywhere here. `false` if one of them is unreadable.
+    #[must_use]
+    pub const fn same_class(self, other: Self) -> bool {
+        match (self, other) {
+            (
+                Self::Readable {
+                    confidential,
+                    private,
+                    ..
+                },
+                Self::Readable {
+                    confidential: other_confidential,
+                    private: other_private,
+                    ..
+                },
+            ) => confidential == other_confidential && private == other_private,
+            _ => false,
+        }
+    }
+
     /// The level at which the object appears to sharees under `policy`.
     ///
     /// The strictest CLASS of all its components decides (one confidential occurrence of a

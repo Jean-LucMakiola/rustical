@@ -544,6 +544,76 @@ async fn test_alarms_are_personal() {
     assert!(!ics_of(&context, SHAREE, "n").await.contains("VALARM"));
 }
 
+/// Only who created an object, and the owner of the calendar, decide who sees it
+#[rstest]
+#[tokio::test]
+async fn test_class_of_others_is_kept() {
+    const PRIVATE: &str = "CLASS:PRIVATE\r\n";
+    let context = setup().await;
+    share_with(&context, "carol").await;
+    owner_put(&context, "o", object("o", "")).await;
+    copy_put(&context, "carol", "c", object("c", ""))
+        .await
+        .unwrap();
+    for id in ["o", "c"] {
+        let before = stored(&context, id).await;
+        for class in [PRIVATE, "CLASS:CONFIDENTIAL\r\n", "CLASS:X-OTHER\r\n"] {
+            copy_rule(
+                copy_put(&context, SHAREE, id, object(id, class)).await,
+                CopyRule::Class,
+            );
+        }
+        assert_eq!(stored(&context, id).await, before);
+        // PUBLIC is what no CLASS means
+        for lines in ["CLASS:PUBLIC\r\nSUMMARY:x\r\n", "SUMMARY:y\r\n"] {
+            copy_put(&context, SHAREE, id, object(id, lines))
+                .await
+                .unwrap();
+        }
+        // Nor when it undoes its deletion
+        copy_delete(&context, SHAREE, id).await.unwrap();
+        copy_rule(
+            copy_put(&context, SHAREE, id, object(id, PRIVATE)).await,
+            CopyRule::Class,
+        );
+        copy_put(&context, SHAREE, id, object(id, ""))
+            .await
+            .unwrap();
+    }
+
+    // Who created it may, also after somebody else changed it: then only it and the owner see it
+    copy_put(&context, "carol", "c", object("c", PRIVATE))
+        .await
+        .unwrap();
+    assert!(view(&context, "carol", "c").await.is_ok());
+    assert!(stored(&context, "c").await.contains("PRIVATE"));
+    // `setup` shows private objects as busy
+    let seen = ics_of(&context, SHAREE, "c").await;
+    assert!(!seen.contains("SUMMARY"), "{seen}");
+
+    // Where private objects are shown in full, others can change them but not publish them
+    let policy = Policy::new(FULL, HIDDEN).unwrap();
+    context
+        .share_store
+        .set_visibility(OWNER, CAL, policy)
+        .await
+        .unwrap();
+    for lines in ["", "CLASS:PUBLIC\r\n", "CLASS:CONFIDENTIAL\r\n"] {
+        copy_rule(
+            copy_put(&context, SHAREE, "c", object("c", lines)).await,
+            CopyRule::Class,
+        );
+    }
+    copy_put(
+        &context,
+        SHAREE,
+        "c",
+        object("c", "CLASS:PRIVATE\r\nSUMMARY:z\r\n"),
+    )
+    .await
+    .unwrap();
+}
+
 /// The owner hides private objects after a sync has resolved the share: the token it returns
 /// covers that change, so the objects must be reported as removed
 #[rstest]
@@ -907,24 +977,17 @@ async fn test_write_rules() {
         Err(Error::PreconditionFailed)
     ));
 
-    // A sharee may make an object invisible to itself (and to all sharees)
-    put(
-        "live",
-        object("live-uid", "CLASS:CONFIDENTIAL\r\nSUMMARY:Hidden\r\n"),
-    )
-    .await
-    .unwrap();
-    assert!(matches!(
-        shared::object(
-            &context.cal_store,
-            &views(&context, &resolved).await,
+    // Nor can a sharee hide it, from itself and all others
+    let before = stored(&context, "live").await;
+    copy_rule(
+        put(
             "live",
-            false
+            object("live-uid", "CLASS:CONFIDENTIAL\r\nSUMMARY:Hidden\r\n"),
         )
         .await,
-        Err(Error::NotFound)
-    ));
-    assert!(stored(&context, "live").await.contains("SUMMARY:Hidden"));
+        CopyRule::Class,
+    );
+    assert_eq!(stored(&context, "live").await, before);
 }
 
 #[rstest]

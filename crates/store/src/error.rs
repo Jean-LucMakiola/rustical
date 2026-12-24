@@ -51,7 +51,9 @@ impl Error {
     pub const fn status_code(&self) -> StatusCode {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::ReadOnly | Self::Forbidden | Self::CopyRule(crate::share::CopyRule::Level) => {
+            Self::ReadOnly
+            | Self::Forbidden
+            | Self::CopyRule(crate::share::CopyRule::Level | crate::share::CopyRule::Class) => {
                 StatusCode::FORBIDDEN
             }
             // Other writes through a share that break a rule of the owner's calendar

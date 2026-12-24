@@ -1020,6 +1020,12 @@ impl ShareStore for SqliteShareStore {
                 if object.get_uid() != row.uid {
                     return Err(CopyRule::UidChanged.into());
                 }
+                // It would hide the object from the others, also from who created it, or show it
+                if !author
+                    && !Classes::of(object.get_ics()).same_class(Classes::of(stored.get_ics()))
+                {
+                    return Err(CopyRule::Class.into());
+                }
                 Some(stored)
             }
             None => {
