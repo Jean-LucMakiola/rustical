@@ -6,7 +6,10 @@ use http::{HeaderMap, HeaderValue, StatusCode, header};
 use rustical_dav::privileges::UserPrivilege;
 use rustical_dav::resource::Resource;
 use rustical_dav_push::register::PushRegister;
-use rustical_dav_push::{DavPushStore, Subscription};
+use rustical_dav_push::{
+    DEFAULT_SUBSCRIPTION_LIFETIME, DavPushStore, Subscription, format_http_date,
+    parse_requested_expiration, subscription_expiration,
+};
 use rustical_store::CalendarStore;
 use rustical_store::access::{self, Need};
 use rustical_store::auth::Principal;
@@ -36,16 +39,13 @@ pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
     let request = PushRegister::parse_str(&body)?;
     let sub_id = uuid::Uuid::new_v4().to_string();
 
-    // At most a week: after a share ends a former sharee gets content-free pings at most this long
-    let latest = chrono::Utc::now() + chrono::Duration::weeks(1);
-    let expires = if let Some(expires) = request.expires {
-        chrono::DateTime::parse_from_rfc2822(&expires)
-            .map_err(Error::from)?
-            .to_utc()
-            .min(latest)
-    } else {
-        latest
-    };
+    let now = chrono::Utc::now();
+    let mut expires =
+        subscription_expiration(parse_requested_expiration(request.expires.as_deref()), now);
+    if !calendar_resource.resolved.is_own() {
+        // After a share ends a former sharee gets content-free pings at most this long
+        expires = expires.min(now + DEFAULT_SUBSCRIPTION_LIFETIME);
+    }
 
     let subscription = Subscription {
         id: sub_id.clone(),
@@ -81,7 +81,7 @@ pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
             (header::LOCATION, HeaderValue::from_str(&location).unwrap()),
             (
                 header::EXPIRES,
-                HeaderValue::from_str(&expires.to_rfc2822()).unwrap(),
+                HeaderValue::from_str(&format_http_date(&expires)).unwrap(),
             ),
         ]),
     )
