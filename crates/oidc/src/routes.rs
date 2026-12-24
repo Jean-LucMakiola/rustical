@@ -172,10 +172,11 @@ async fn resolve_oidc_callback(
         .clone()
         .unwrap_or_default();
 
-    // Only an address the provider does not call unverified
+    // Only an address the provider calls verified: others can share by it, and it moves here from
+    // whoever had it before
     let email = user_info_claims
         .email()
-        .filter(|_| user_info_claims.email_verified() != Some(false))
+        .filter(|_| user_info_claims.email_verified() == Some(true))
         .map(|email| email.as_str().to_owned());
 
     Ok((user_id, groups, email))
