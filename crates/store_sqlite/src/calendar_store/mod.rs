@@ -13,7 +13,7 @@ use rustical_store::{
 };
 use rustical_store::{CollectionOperation, CollectionOperationInfo};
 use sqlx::types::chrono::NaiveDateTime;
-use sqlx::{Acquire, Executor, Sqlite, SqlitePool, Transaction};
+use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 use tracing::{debug, error, instrument, warn};
@@ -743,8 +743,8 @@ impl SqliteCalendarStore {
         Ok(())
     }
 
-    async fn sync_changes_impl<'a, A: Acquire<'a, Database = Sqlite>>(
-        acquire: A,
+    async fn sync_changes_impl(
+        conn: &mut SqliteConnection,
         principal: &str,
         cal_id: &str,
         synctoken: i64,
@@ -753,8 +753,6 @@ impl SqliteCalendarStore {
         struct Row {
             object_id: String,
         }
-
-        let mut conn = acquire.acquire().await.map_err(crate::Error::from)?;
 
         let changes = sqlx::query_as!(
             Row,
@@ -913,7 +911,9 @@ impl CalendarReadStore for SqliteCalendarStore {
         cal_id: &str,
         synctoken: i64,
     ) -> Result<(Vec<(String, CalendarObject)>, Vec<String>, i64), Error> {
-        Self::sync_changes_impl(&self.db, principal, cal_id, synctoken, self.skip_broken).await
+        // One snapshot: a change between reading the log and the token would be lost for the client
+        let mut tx = self.db.begin().await.map_err(crate::Error::from)?;
+        Self::sync_changes_impl(&mut tx, principal, cal_id, synctoken, self.skip_broken).await
     }
 
     fn is_read_only(&self, _cal_id: &str) -> bool {

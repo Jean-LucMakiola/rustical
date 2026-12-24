@@ -8,7 +8,7 @@ use rustical_store::{
     Addressbook, AddressbookReadStore, AddressbookWriteStore, CollectionMetadata,
     CollectionOperation, CollectionOperationInfo, Error, synctoken::format_synctoken,
 };
-use sqlx::{Acquire, Executor, Sqlite, SqlitePool, Transaction};
+use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 use tracing::{debug, error, instrument, warn};
@@ -341,8 +341,8 @@ impl SqliteAddressbookStore {
         Ok(())
     }
 
-    async fn sync_changes_impl<'a, A: Acquire<'a, Database = Sqlite>>(
-        acquire: A,
+    async fn sync_changes_impl(
+        conn: &mut SqliteConnection,
         principal: &str,
         addressbook_id: &str,
         synctoken: i64,
@@ -350,8 +350,6 @@ impl SqliteAddressbookStore {
         struct Row {
             object_id: String,
         }
-
-        let mut conn = acquire.acquire().await.map_err(crate::Error::from)?;
 
         let changes = sqlx::query_as!(
             Row,
@@ -577,7 +575,9 @@ impl AddressbookReadStore for SqliteAddressbookStore {
         addressbook_id: &str,
         synctoken: i64,
     ) -> Result<(Vec<(String, AddressObject)>, Vec<String>, i64), rustical_store::Error> {
-        Self::sync_changes_impl(&self.db, principal, addressbook_id, synctoken).await
+        // One snapshot: a change between reading the log and the token would be lost for the client
+        let mut tx = self.db.begin().await.map_err(crate::Error::from)?;
+        Self::sync_changes_impl(&mut tx, principal, addressbook_id, synctoken).await
     }
 
     #[instrument]

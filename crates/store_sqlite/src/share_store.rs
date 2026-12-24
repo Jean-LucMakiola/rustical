@@ -405,18 +405,37 @@ impl ShareStore for SqliteShareStore {
 
     #[instrument]
     async fn unshare_calendar(&self, owner: &str, cal_id: &str, sharee: &str) -> Result<(), Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+        // The personal data ends with the share. As in `set_visibility`: a share created again
+        // has the same name, and its sharee may sync with a token from before
+        let changed = Self::personal_data_impl(&mut tx, owner, cal_id, sharee, None).await?;
         let result = sqlx::query!(
             r#"DELETE FROM calendar_shares WHERE (owner, cal_id, sharee) = (?, ?, ?)"#,
             owner,
             cal_id,
             sharee
         )
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
         if result.rows_affected() == 0 {
             return Err(Error::NotFound);
         }
+        for data in &changed {
+            SqliteCalendarStore::log_object_operation(
+                &mut tx,
+                owner,
+                cal_id,
+                &data.object_id,
+                ChangeOperation::Add,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(crate::Error::from)?;
         Ok(())
     }
 

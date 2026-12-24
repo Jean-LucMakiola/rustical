@@ -544,6 +544,53 @@ async fn test_alarms_are_personal() {
     assert!(!ics_of(&context, SHAREE, "n").await.contains("VALARM"));
 }
 
+/// A share that ends and starts again has the same name: a client with a token from before must
+/// hear that its alarms and its private objects are gone
+#[rstest]
+#[tokio::test]
+async fn test_resharing_is_synced() {
+    let context = setup().await;
+    context
+        .share_store
+        .set_visibility(OWNER, CAL, Policy::default())
+        .await
+        .unwrap();
+    owner_put(&context, "other", object("other", "SUMMARY:x\r\n")).await;
+    copy_put(&context, SHAREE, "a", object("a", SHAREE_ALARM))
+        .await
+        .unwrap();
+    copy_put(&context, SHAREE, "p", object("p", "CLASS:PRIVATE\r\n"))
+        .await
+        .unwrap();
+    let token = synctoken(&context).await;
+    context
+        .share_store
+        .unshare_calendar(OWNER, CAL, SHAREE)
+        .await
+        .unwrap();
+    assert!(matches!(
+        context
+            .share_store
+            .unshare_calendar(OWNER, CAL, SHAREE)
+            .await,
+        Err(Error::NotFound)
+    ));
+    context
+        .share_store
+        .share_calendar(OWNER, CAL, SHAREE, Access::Write, None)
+        .await
+        .unwrap();
+    let resolved = resolved_for(&context, SHAREE).await;
+    let (_, changed, removed, _) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, token)
+            .await
+            .unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, "a");
+    assert!(!changed[0].1.get_ics().contains("VALARM"));
+    assert_eq!(removed, ["p"]);
+}
+
 #[rstest]
 #[tokio::test]
 async fn test_sharee_undoes_its_deletion() {

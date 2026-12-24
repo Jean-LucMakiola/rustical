@@ -53,6 +53,10 @@ impl Policy {
     }
 }
 
+/// How much text of alarms occurrences get from their master, over a whole object: far more than
+/// any calendar in use needs
+const MAX_COPIED_ALARMS: usize = 1 << 20;
+
 const MAIN_COMPONENTS: [&str; 3] = ["VEVENT", "VTODO", "VJOURNAL"];
 
 /// Properties a view below [`FULL`] keeps on an event or a task, by the lowest level they appear at
@@ -98,6 +102,29 @@ enum Item {
     Component(Component),
 }
 
+impl Item {
+    fn emit(&self, output: &mut String) {
+        match self {
+            // Folded, with the line break
+            Self::Property(line) => line
+                .generate(output)
+                .expect("Formatting to a string is infallible"),
+            Self::Component(component) => component.emit(output),
+        }
+    }
+
+    /// Whether this belongs to the reminders of one person: an alarm, or when Thunderbird's user
+    /// dismissed or snoozed it (`X-MOZ-SNOOZE-TIME-<time>` for one occurrence)
+    fn is_alarm(&self) -> bool {
+        match self {
+            Self::Component(component) => component.name == "VALARM",
+            Self::Property(line) => {
+                line.name == "X-MOZ-LASTACK" || line.name.starts_with("X-MOZ-SNOOZE-TIME")
+            }
+        }
+    }
+}
+
 impl Component {
     fn parse(ics: &str) -> Option<Self> {
         let mut stack: Vec<Self> = vec![];
@@ -134,13 +161,7 @@ impl Component {
         output.push_str(&self.name);
         output.push_str("\r\n");
         for item in &self.items {
-            match item {
-                // Folded, with the line break
-                Item::Property(line) => line
-                    .generate(output)
-                    .expect("Formatting to a string is infallible"),
-                Item::Component(component) => component.emit(output),
-            }
+            item.emit(output);
         }
         output.push_str("END:");
         output.push_str(&self.name);
@@ -189,15 +210,35 @@ impl Component {
             let utc = timezone.from_local_datetime(&local).earliest()?.to_utc();
             Some(utc.format("%Y%m%dT%H%M%SZ").to_string())
         };
-        Some(utc().unwrap_or_else(|| value.to_owned()))
+        let mut id = utc().unwrap_or_else(|| value.to_owned());
+        // One occurrence and all from it on (THISANDFUTURE) are two overrides
+        if let Some(range) = line.params.get_param("RANGE") {
+            id.push_str(&range.to_uppercase());
+        }
+        Some(id)
     }
 
     fn alarms(&self) -> Vec<Item> {
         self.items
             .iter()
-            .filter(|item| matches!(item, Item::Component(component) if component.name == "VALARM"))
+            .filter(|item| item.is_alarm())
             .cloned()
             .collect()
+    }
+
+    /// Adds `alarms`, properties before the first component within this one
+    fn add_alarms(&mut self, alarms: &[Item]) {
+        let (properties, components): (Vec<_>, Vec<_>) = alarms
+            .iter()
+            .cloned()
+            .partition(|item| matches!(item, Item::Property(_)));
+        let end = self
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Component(_)))
+            .unwrap_or(self.items.len());
+        self.items.splice(end..end, properties);
+        self.items.extend(components);
     }
 
     /// The alarms of every main component by RECURRENCE-ID (`None`: the master)
@@ -209,23 +250,34 @@ impl Component {
 
     /// Gives every main component the alarms of its RECURRENCE-ID in `alarms`, an occurrence
     /// without an entry those of the master. All alarms it had are removed.
+    ///
+    /// The alarms of the master are copied up to [`MAX_COPIED_ALARMS`] bytes, further
+    /// occurrences get none: many occurrences by one user must not multiply many alarms of another.
     fn replace_alarms(&mut self, alarms: &BTreeMap<Option<String>, Vec<Item>>) {
+        let of_master = alarms.get(&None);
+        let master_size = of_master.map_or(0, |alarms| {
+            let mut text = String::new();
+            for alarm in alarms {
+                alarm.emit(&mut text);
+            }
+            text.len()
+        });
+        let mut copied = 0;
         for component in self.main_components_mut() {
             component.remove_alarms();
-            if let Some(alarms) = alarms
-                .get(&component.recurrence_id())
-                .or_else(|| alarms.get(&None))
-            {
-                component.items.extend(alarms.iter().cloned());
+            let alarms = alarms.get(&component.recurrence_id()).or_else(|| {
+                copied += master_size;
+                of_master.filter(|_| copied <= MAX_COPIED_ALARMS)
+            });
+            if let Some(alarms) = alarms {
+                component.add_alarms(alarms);
             }
         }
     }
 
-    /// Removes every VALARM anywhere below this component
+    /// Removes every alarm ([`Item::is_alarm`]) anywhere below this component
     fn remove_alarms(&mut self) {
-        self.items.retain(
-            |item| !matches!(item, Item::Component(component) if component.name == "VALARM"),
-        );
+        self.items.retain(|item| !item.is_alarm());
         for item in &mut self.items {
             if let Item::Component(component) = item {
                 component.remove_alarms();
@@ -717,6 +769,48 @@ mod tests {
         let zoned = CalendarObject::from_ics(zoned).unwrap();
         let seen = personal_view(&zoned, policy, false, Some(&alarms)).unwrap();
         assert_eq!(seen.get_ics().matches("Mine").count(), 2);
+
+        // Overrides of one occurrence and of all from it on
+        let mine = CalendarObject::from_ics(
+            series("", &[(first, &alarm("This")), (first, &alarm("Future"))])
+                .get_ics()
+                .to_owned(),
+        );
+        assert!(mine.is_ok());
+        let mine = mine.unwrap().get_ics().to_owned();
+        let at = mine.rfind("RECURRENCE-ID:").unwrap();
+        let mine = format!(
+            "{}RECURRENCE-ID;RANGE=THISANDFUTURE:{}",
+            &mine[..at],
+            &mine[at + "RECURRENCE-ID:".len()..]
+        );
+        let mine = CalendarObject::from_ics(mine).unwrap();
+        let stored = with_stored_alarms(&mine, None).unwrap();
+        let seen = personal_view(&stored, policy, false, alarms_of(&mine).as_deref()).unwrap();
+        assert_eq!(seen.get_ics(), mine.get_ics());
+
+        // Dismissing and snoozing in Thunderbird
+        let dismissed = "X-MOZ-LASTACK:20260106T095500Z\r\nX-MOZ-SNOOZE-TIME-1767693600000000:20260106T100500Z\r\n";
+        let mine = series(&format!("{dismissed}{}", alarm("Mine")), &[]);
+        let stored = with_stored_alarms(&mine, Some(&series(&alarm("Owner"), &[]))).unwrap();
+        assert!(!stored.get_ics().contains("X-MOZ"));
+        let seen = personal_view(&stored, policy, false, alarms_of(&mine).as_deref()).unwrap();
+        assert_eq!(seen.get_ics(), mine.get_ics());
+        let seen = personal_view(&mine, policy, false, None).unwrap();
+        assert!(!seen.get_ics().contains("X-MOZ") && !seen.get_ics().contains("VALARM"));
+
+        // Many alarms on many occurrences do not multiply without limit
+        let days: Vec<_> = (0..400)
+            .map(|day| format!("2027{:02}{:02}T100000Z", day / 28 % 12 + 1, day % 28 + 1))
+            .collect();
+        let many: Vec<_> = days.iter().map(|day| (day.as_str(), "")).collect();
+        let alarms = alarms_of(&series(&alarm("Mine").repeat(400), &[])).unwrap();
+        let seen = personal_view(&series("", &many), policy, false, Some(&alarms)).unwrap();
+        assert!(seen.get_ics().len() < 2 * MAX_COPIED_ALARMS);
+        assert!(seen.get_ics().matches("Mine").count() > 400);
+        let alarms = alarms_of(&series(&alarm("Mine").repeat(3), &[])).unwrap();
+        let seen = personal_view(&series("", &many), policy, false, Some(&alarms)).unwrap();
+        assert_eq!(seen.get_ics().matches("Mine").count(), 3 * 401);
 
         // Never on less than the full object, and unreadable alarms hide nothing
         let private = CalendarObject::from_ics(ics("CLASS:PRIVATE\r\nSUMMARY:x\r\n")).unwrap();
