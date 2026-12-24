@@ -1,0 +1,87 @@
+# The image of this fork: tests, then ghcr.io/<owner>/rustical for every push to `hortula`.
+# Only on this branch, not meant for upstream. See FORK.md.
+name: Hortula image
+
+on:
+  push:
+    branches: [hortula]
+    paths-ignore: ["docs/**", "**.md", "zensical.toml"]
+
+concurrency:
+  group: hortula-image
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test Suite
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/checkout@v7
+      - run: cargo test --locked --all-features --workspace
+
+  image:
+    name: Build and push
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # The footer of every page links to `repository`. AGPL-3.0 section 13: users must be
+      # offered the source of the version they use, so link this commit of the fork.
+      - name: Link the source of this build
+        run: |
+          source="https://github.com/${{ github.repository }}/tree/${{ github.sha }}"
+          sed -i "s|^repository = .*|repository = \"$source\"|" Cargo.toml
+          grep -Fx "repository = \"$source\"" Cargo.toml
+
+      # <upstream version>-hortula.<number of the run>: one tag per build, never moved
+      - name: Name the version
+        id: version
+        run: |
+          base=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$base"
+          echo "version=$base-hortula.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+
+      - uses: docker/build-push-action@v7
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Say what to deploy
+        run: |
+          echo "\`${{ steps.meta.outputs.tags }}@${{ steps.build.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
