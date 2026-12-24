@@ -68,7 +68,10 @@ impl AddressObject {
             return Ok(None);
         };
         let uid = format!("{uid}{suffix}");
-        let year = date.get_year();
+        let year = date
+            .get_year()
+            // Apple use year 1604 as a placeholder for an empty year
+            .filter(|&year| year != 1604);
         let year_suffix = year.map_or_default(|year| format!(" {year}"));
         let Some(month) = date.get_month() else {
             return Ok(None);
@@ -76,7 +79,8 @@ impl AddressObject {
         let Some(day) = date.get_day() else {
             return Ok(None);
         };
-        let Some(dtstart) = NaiveDate::from_ymd_opt(year.unwrap_or(1900), month, day) else {
+        // 1904 is chosen because we need a leap year
+        let Some(dtstart) = NaiveDate::from_ymd_opt(year.unwrap_or(1904), month, day) else {
             return Ok(None);
         };
         let Some(end_date) = dtstart.succ_opt() else {
