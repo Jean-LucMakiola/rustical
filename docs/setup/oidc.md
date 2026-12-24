@@ -72,6 +72,18 @@ Note that:
 - Assigning memberships only happens when the user logs in to the frontend using OIDC.
 - Assigning memberships ONLY ADDS memberships. You have to revoke them manually.
 
+## E-mail addresses
+
+If the identity provider sends the `email` claim, other users can [share](sharing.md) with that
+address. RustiCal only uses it if the provider also sends `email_verified: true`: otherwise users
+could enter somebody else's address and receive what is meant for that person.
+
+- Add `email` to `scopes`.
+- The address is updated at every login to the frontend. A login without a verified address leaves
+  the known one as it is.
+- Whatever the provider calls verified is trusted. Without such a provider, set addresses
+  [on the command line](sharing.md#command-line).
+
 ## Allowing self-signed certificates
 
 RustiCal reads the CA certificates from `/etc/ssl/certs`.

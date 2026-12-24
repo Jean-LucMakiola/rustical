@@ -14,6 +14,7 @@ nav = [
     { "Notes" = "installation/notes.md" },
   ] },
   { "Client Setup" = "setup/client.md" },
+  { "Sharing" = "setup/sharing.md" },
   { "OpenID Connect" = "setup/oidc.md" },
   { "Developers" = [
     "developers/index.md",
@@ -21,6 +22,7 @@ nav = [
       "developers/rfcs.md",
       { "RFC 6352" = "developers/rfcs/rfc6352.md" },
     ] },
+    { "Sharing" = "developers/sharing.md" },
     { "Frontend" = "developers/frontend.md" },
     { "Debugging" = "developers/debugging.md" },
   ] },

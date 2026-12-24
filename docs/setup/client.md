@@ -50,6 +50,11 @@ However, some clients don't support `calendar-home-set` containing multiple path
 As a workaround `/caldav-compat` offers the same endpoints as `/caldav` with the only difference being that it does not return all calendar homes in `calendar-home-set`.
 This means that clients under this path will probably not auto-discover group calendars so you can instead add them one-by-one using the principal path `/caldav-compat/principal/<principal_id>`.
 
+## Shared collections
+
+What a user [shares](sharing.md) with you is in your own calendar home and address book home, so every
+client finds it like your own collections, also below `/caldav-compat`.
+
 ## DAVx5
 
 You can set up DAVx5 through the Nextcloud login flow. Collections including group collections will automatically be discovered.
