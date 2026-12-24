@@ -151,6 +151,17 @@ impl ShareViewUpdate {
     }
 }
 
+/// What belongs to one sharee and not to the shared calendar object. The sharee is the home the
+/// calendar is shared with: the members of a group have this data in common.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonalData {
+    pub object_id: String,
+    /// The sharee created the object and always sees it in full
+    pub author: bool,
+    /// Its own alarms (see `rustical_ical::visibility::alarms_of`)
+    pub alarms: Option<String>,
+}
+
 /// The store of shares and of the principal data sharing needs (e-mail addresses).
 #[async_trait]
 pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
@@ -256,11 +267,22 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
     /// [`Error::NotFound`] for no live calendar.
     async fn set_visibility(&self, owner: &str, cal_id: &str, policy: Policy) -> Result<(), Error>;
 
+    /// The personal data of `sharee` in `(owner, cal_id)`, for all objects or only `object_id`.
+    /// Objects without any are left out.
+    async fn personal_data(
+        &self,
+        owner: &str,
+        cal_id: &str,
+        sharee: &str,
+        object_id: Option<&str>,
+    ) -> Result<Vec<PersonalData>, Error>;
+
     /// Writes an object of `(owner, cal_id)` for `sharee`, in one transaction that first checks
     /// that the share still exists ([`Error::NotFound`]) with write access
     /// ([`Error::Forbidden`]): only a fully visible, live object can be replaced (its UID
-    /// unchanged, its alarms kept); a new object needs a name and a UID unused in the calendar,
-    /// also in the trash bin. The conditions are checked against the sharee's view. Returns the
+    /// unchanged, the owner's alarms kept); a new object needs a name and a UID unused in the
+    /// calendar, also in the trash bin. An object the sharee itself moved to the trash bin is
+    /// live again when written (undo), also under a new name. The alarms sent are stored as the sharee's own. The conditions are checked against the sharee's view. Returns the
     /// `ETag` of that view if what is stored is what was sent.
     async fn put_copy_object(
         &self,

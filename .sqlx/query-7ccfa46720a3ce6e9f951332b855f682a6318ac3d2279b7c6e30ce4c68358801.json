@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calendarobjects\n                    SET uid = ?, ics = ?, first_occurence = date(?), last_occurence = date(?), etag = ?, object_type = ?, updated_at = datetime(), deleted_at = NULL\n                    WHERE (principal, cal_id, id) = (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "7ccfa46720a3ce6e9f951332b855f682a6318ac3d2279b7c6e30ce4c68358801"
+}

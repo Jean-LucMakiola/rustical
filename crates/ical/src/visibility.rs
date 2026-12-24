@@ -18,7 +18,7 @@ pub const BUSY: u8 = 1;
 pub const TITLE: u8 = 2;
 /// [`TITLE`] and the location
 pub const TITLE_LOCATION: u8 = 3;
-/// Everything except alarms
+/// Everything except the alarms of others
 pub const FULL: u8 = 4;
 
 /// How objects of a calendar with CLASS:PRIVATE and CLASS:CONFIDENTIAL appear to its sharees
@@ -189,6 +189,27 @@ impl Component {
             .filter(|item| matches!(item, Item::Component(component) if component.name == "VALARM"))
             .cloned()
             .collect()
+    }
+
+    /// The alarms of every main component by RECURRENCE-ID (`None`: the master)
+    fn alarms_by_instance(&self) -> BTreeMap<Option<String>, Vec<Item>> {
+        self.main_components()
+            .map(|component| (component.recurrence_id(), component.alarms()))
+            .collect()
+    }
+
+    /// Gives every main component the alarms of its RECURRENCE-ID in `alarms`, an occurrence
+    /// without an entry those of the master. All alarms it had are removed.
+    fn replace_alarms(&mut self, alarms: &BTreeMap<Option<String>, Vec<Item>>) {
+        for component in self.main_components_mut() {
+            component.remove_alarms();
+            if let Some(alarms) = alarms
+                .get(&component.recurrence_id())
+                .or_else(|| alarms.get(&None))
+            {
+                component.items.extend(alarms.iter().cloned());
+            }
+        }
     }
 
     /// Removes every VALARM anywhere below this component
@@ -473,23 +494,86 @@ pub fn with_stored_alarms(
     stored: Option<&CalendarObject>,
 ) -> Option<CalendarObject> {
     let mut sent = Component::parse(sent.get_ics())?;
-    let stored_alarms: BTreeMap<Option<String>, Vec<Item>> = match stored {
-        Some(stored) => Component::parse(stored.get_ics())?
-            .main_components()
-            .map(|component| (component.recurrence_id(), component.alarms()))
-            .collect(),
+    let stored_alarms = match stored {
+        Some(stored) => Component::parse(stored.get_ics())?.alarms_by_instance(),
         None => BTreeMap::new(),
     };
-    let master_alarms = stored_alarms.get(&None).cloned().unwrap_or_default();
-    for component in sent.main_components_mut() {
-        component.remove_alarms();
-        let alarms = stored_alarms
-            .get(&component.recurrence_id())
-            .cloned()
-            .unwrap_or_else(|| master_alarms.clone());
-        component.items.extend(alarms);
-    }
+    sent.replace_alarms(&stored_alarms);
     CalendarObject::from_ics(sent.to_ics()).ok()
+}
+
+/// The alarms of `object` alone, as [`personal_view`] takes them: a VCALENDAR with only the
+/// RECURRENCE-ID and the VALARMs of every main component. `None` if there are no alarms.
+#[must_use]
+pub fn alarms_of(object: &CalendarObject) -> Option<String> {
+    let calendar = Component::parse(object.get_ics())?;
+    if calendar
+        .main_components()
+        .all(|component| component.alarms().is_empty())
+    {
+        return None;
+    }
+    // Also components without alarms: an occurrence may have none where the master has some
+    let items = calendar
+        .main_components()
+        .map(|component| {
+            let mut items: Vec<_> = component
+                .properties("RECURRENCE-ID")
+                .cloned()
+                .map(Item::Property)
+                .collect();
+            items.extend(component.alarms());
+            Item::Component(Component {
+                name: component.name.clone(),
+                items,
+            })
+        })
+        .collect();
+    Some(
+        Component {
+            name: calendar.name,
+            items,
+        }
+        .to_ics(),
+    )
+}
+
+/// The level of `object` for one sharee: who created an object (`author`) sees it in full
+#[must_use]
+pub fn personal_level(object: &CalendarObject, policy: Policy, author: bool) -> u8 {
+    if author {
+        FULL
+    } else {
+        level_of(object, policy)
+    }
+}
+
+/// `object` as one sharee sees it: at its [`personal_level`] and, in full, with the sharee's
+/// own `alarms` ([`alarms_of`])
+#[must_use]
+pub fn personal_view(
+    object: &CalendarObject,
+    policy: Policy,
+    author: bool,
+    alarms: Option<&str>,
+) -> Option<CalendarObject> {
+    let level = personal_level(object, policy, author);
+    let seen = view(object, level)?;
+    let Some(alarms) = alarms.filter(|_| level >= FULL) else {
+        return Some(seen);
+    };
+    let with_alarms = || {
+        let mut calendar = Component::parse(seen.get_ics())?;
+        calendar.replace_alarms(&Component::parse(alarms)?.alarms_by_instance());
+        CalendarObject::from_ics(calendar.to_ics()).ok()
+    };
+    with_alarms().or_else(|| {
+        warn!(
+            uid = object.get_uid(),
+            "The alarms of a sharee cannot be read"
+        );
+        Some(seen.clone())
+    })
 }
 
 #[cfg(test)]
@@ -557,5 +641,70 @@ mod tests {
         assert_eq!(Classes::of(&ics("CLASS:CONFIDENTIAL\r\n")).level(policy), 1);
         assert_eq!(Classes::of(&ics("CLASS:X-OTHER\r\n")).level(policy), 3);
         assert_eq!(Classes::of(&ics("CLASS:PUBLIC\r\n")).level(policy), FULL);
+    }
+
+    #[test]
+    fn test_personal_alarms() {
+        fn alarm(name: &str) -> String {
+            format!(
+                "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:{name}\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
+            )
+        }
+        fn series(master: &str, occurrences: &[(&str, &str)]) -> CalendarObject {
+            use std::fmt::Write;
+            let mut events = format!(
+                "BEGIN:VEVENT\r\nUID:u\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260105T100000Z\r\n\
+                 RRULE:FREQ=DAILY\r\n{master}END:VEVENT\r\n"
+            );
+            for (id, extra) in occurrences {
+                write!(
+                    events,
+                    "BEGIN:VEVENT\r\nUID:u\r\nDTSTAMP:20260101T000000Z\r\nRECURRENCE-ID:{id}\r\n\
+                     DTSTART:{id}\r\n{extra}END:VEVENT\r\n"
+                )
+                .unwrap();
+            }
+            CalendarObject::from_ics(format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n{events}END:VCALENDAR\r\n"
+            ))
+            .unwrap()
+        }
+        let (first, second) = ("20260106T100000Z", "20260107T100000Z");
+        let policy = Policy::default();
+
+        assert_eq!(alarms_of(&series("", &[(first, "")])), None);
+        // The sharee wants no alarm for the first occurrence
+        let mine = series(&alarm("Mine"), &[(first, "")]);
+        let alarms = alarms_of(&mine).unwrap();
+        // Nothing but the alarms is stored
+        assert!(
+            !alarms.contains("DTSTART") && !alarms.contains("UID"),
+            "{alarms}"
+        );
+        // What it sent is what it sees
+        let stored = with_stored_alarms(&mine, None).unwrap();
+        assert!(!stored.get_ics().contains("VALARM"));
+        let seen = personal_view(&stored, policy, false, Some(&alarms)).unwrap();
+        assert_eq!(seen.get_ics(), mine.get_ics());
+
+        // An occurrence the owner adds has the alarm of the series, those of the owner are gone
+        let stored = series(&alarm("Owner"), &[(first, &alarm("Owner")), (second, "")]);
+        let seen = personal_view(&stored, policy, false, Some(&alarms)).unwrap();
+        assert_eq!(
+            seen.get_ics(),
+            series(&alarm("Mine"), &[(first, ""), (second, &alarm("Mine"))]).get_ics()
+        );
+
+        // Never on less than the full object, and unreadable alarms hide nothing
+        let private = CalendarObject::from_ics(ics("CLASS:PRIVATE\r\nSUMMARY:x\r\n")).unwrap();
+        let busy = Policy::new(BUSY, HIDDEN).unwrap();
+        let view = |author, alarms| personal_view(&private, busy, author, alarms).unwrap();
+        let own = alarm("Mine");
+        let alarms =
+            format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{own}END:VEVENT\r\nEND:VCALENDAR\r\n");
+        assert!(!view(false, Some(&alarms)).get_ics().contains("VALARM"));
+        assert!(view(true, Some(&alarms)).get_ics().contains("Mine"));
+        assert!(view(true, Some("broken")).get_ics().contains("SUMMARY:x"));
+        assert!(personal_view(&private, policy, false, None).is_none());
     }
 }

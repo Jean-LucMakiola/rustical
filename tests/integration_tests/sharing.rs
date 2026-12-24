@@ -737,7 +737,68 @@ async fn test_writes_through_a_share() {
             .is_ok()
     );
 
-    // a sharee may make an object invisible to itself
+    // The sharee may undo that; its own alarm goes with it, the owner's is still there
+    let sent = event_with(
+        "public-uid",
+        &format!("SUMMARY:Back\r\n{}", ALARM.replace("Owner", "Team")),
+    );
+    let answer = call(
+        &app,
+        "PUT",
+        &format!("{TEAM_CAL}/public.ics"),
+        Some(ERIN),
+        &[("If-None-Match", "*")],
+        &sent,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+    let seen = ok(&app, "GET", &format!("{TEAM_CAL}/public.ics"), ERIN, "").await;
+    assert_eq!(etag(&answer), etag(&seen));
+    for (uri, auth, sees, hidden) in [
+        (TEAM_CAL, ERIN, Some("Team alarm"), "Owner alarm"),
+        (OWN_CAL, USER, Some("Owner alarm"), "Team alarm"),
+        (BOB_CAL, BOB, None, "VALARM"),
+    ] {
+        let href = format!("{uri}/public.ics");
+        for body in [
+            ok(&app, "GET", &href, auth, "").await.body,
+            ok(&app, "GET", uri, auth, "").await.body,
+            call(&app, "REPORT", uri, Some(auth), &[], &multiget(&href))
+                .await
+                .body,
+            call(&app, "REPORT", uri, Some(auth), &[], ALL_QUERY)
+                .await
+                .body,
+        ] {
+            assert!(body.contains("SUMMARY:Back"), "{uri}: {body}");
+            assert!(
+                sees.is_none_or(|alarm| body.contains(alarm)),
+                "{uri}: {body}"
+            );
+            assert!(!body.contains(hidden), "{uri}: {body}");
+        }
+    }
+
+    // What a sharee creates it always sees, others only as the calendar's setting says
+    let confidential = event_with("own-uid", "CLASS:CONFIDENTIAL\r\nSUMMARY:Surprise\r\n");
+    let own = format!("{TEAM_CAL}/own.ics");
+    let answer = call(&app, "PUT", &own, Some(ERIN), &[], &confidential).await;
+    assert_eq!(answer.status, StatusCode::CREATED);
+    let seen = ok(&app, "GET", &own, ERIN, "").await;
+    assert_eq!(etag(&answer), etag(&seen));
+    assert!(seen.body.contains("Surprise"));
+    let answer = call(
+        &app,
+        "GET",
+        &format!("{BOB_CAL}/own.ics"),
+        Some(BOB),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+
+    // A sharee may make an object of the owner invisible to itself
     let start = call(
         &app,
         "REPORT",
@@ -751,8 +812,8 @@ async fn test_writes_through_a_share() {
     ok(
         &app,
         "PUT",
-        &format!("{TEAM_CAL}/mine.ics"),
-        ERIN,
+        &format!("{OWN_CAL}/mine.ics"),
+        USER,
         &event_with("mine-uid", "SUMMARY:Mine\r\n"),
     )
     .await;

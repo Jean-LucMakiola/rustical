@@ -1,6 +1,9 @@
 use crate::Error;
 use rustical_ical::CalendarObject;
-use rustical_store::{CalendarStore, access::Resolved, shared};
+use rustical_store::{
+    CalendarStore,
+    shared::{self, Views},
+};
 
 mod comp_filter;
 mod elements;
@@ -15,11 +18,11 @@ pub use prop_filter::PropFilterElement;
 
 pub async fn get_objects_calendar_query(
     cal_query: &CalendarQueryRequest,
-    resolved: &Resolved,
+    views: &Views,
     store: &dyn CalendarStore,
 ) -> Result<Vec<(String, CalendarObject)>, Error> {
     // The filter runs on what the path shows (for a share the views), never on hidden content
-    let mut objects = shared::query(store, resolved, cal_query.into()).await?;
+    let mut objects = shared::query(store, views, cal_query.into()).await?;
     if let Some(filter) = &cal_query.filter {
         objects.retain(|(_id, object)| filter.matches(object.get_inner()));
     }

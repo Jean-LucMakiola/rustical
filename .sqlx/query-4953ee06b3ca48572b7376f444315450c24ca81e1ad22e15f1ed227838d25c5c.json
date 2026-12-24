@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO addressbook_object_sharees (owner, addressbook_id, object_id, sharee, trashed_at)\n                SELECT principal, addressbook_id, id, ?, deleted_at FROM addressobjects\n                    WHERE (principal, addressbook_id, id) = (?, ?, ?)\n                ON CONFLICT (owner, addressbook_id, sharee, object_id) DO UPDATE\n                SET trashed_at = excluded.trashed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "4953ee06b3ca48572b7376f444315450c24ca81e1ad22e15f1ed227838d25c5c"
+}

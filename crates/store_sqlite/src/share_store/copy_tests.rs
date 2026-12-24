@@ -124,6 +124,97 @@ async fn setup() -> TestStoreContext {
     context
 }
 
+async fn views(context: &TestStoreContext, resolved: &Resolved) -> shared::Views {
+    shared::Views::load(&context.share_store, resolved)
+        .await
+        .unwrap()
+}
+
+/// `cal` as `sharee` (with write access) sees it now
+async fn resolved_for(context: &TestStoreContext, sharee: &str) -> Resolved {
+    let policy = context
+        .share_store
+        .get_visibility(OWNER, CAL)
+        .await
+        .unwrap();
+    Resolved::for_tests(
+        OWNER.to_owned(),
+        CAL.to_owned(),
+        ResolvedKind::Copy {
+            access: Access::Write,
+            policy,
+        },
+    )
+    .in_home_for_tests(sharee.to_owned())
+}
+
+/// Shares `cal` with one more principal, with write access
+async fn share_with(context: &TestStoreContext, sharee: &str) {
+    context
+        .principal_store
+        .insert_principal(
+            Principal {
+                id: sharee.to_owned(),
+                displayname: None,
+                principal_type: PrincipalType::Individual,
+                password: None,
+                memberships: vec![],
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    context
+        .share_store
+        .share_calendar(OWNER, CAL, sharee, Access::Write, None)
+        .await
+        .unwrap();
+}
+
+async fn view(context: &TestStoreContext, sharee: &str, id: &str) -> Result<CalendarObject, Error> {
+    let resolved = resolved_for(context, sharee).await;
+    let views = shared::Views::load_one(&context.share_store, &resolved, id).await?;
+    shared::object(&context.cal_store, &views, id, false).await
+}
+
+async fn ics_of(context: &TestStoreContext, sharee: &str, id: &str) -> String {
+    view(context, sharee, id)
+        .await
+        .unwrap()
+        .get_ics()
+        .to_owned()
+}
+
+async fn copy_put(
+    context: &TestStoreContext,
+    sharee: &str,
+    id: &str,
+    object: CalendarObject,
+) -> Result<Option<String>, Error> {
+    shared::put_object(
+        &context.cal_store,
+        &context.share_store,
+        &resolved_for(context, sharee).await,
+        id,
+        object,
+        true,
+        Preconditions::default(),
+    )
+    .await
+}
+
+async fn copy_delete(context: &TestStoreContext, sharee: &str, id: &str) -> Result<(), Error> {
+    shared::delete_object(
+        &context.cal_store,
+        &context.share_store,
+        &resolved_for(context, sharee).await,
+        id,
+        true,
+        Preconditions::default(),
+    )
+    .await
+}
+
 async fn owner_put(context: &TestStoreContext, id: &str, object: CalendarObject) {
     context
         .cal_store
@@ -177,7 +268,7 @@ async fn test_reads_show_views_only() {
     .await;
     let resolved = copy(Access::Read);
 
-    let objects = shared::objects(&context.cal_store, &resolved)
+    let objects = shared::objects(&context.cal_store, &views(&context, &resolved).await)
         .await
         .unwrap();
     let mut ids: Vec<_> = objects.iter().map(|(id, _)| id.as_str()).collect();
@@ -190,20 +281,34 @@ async fn test_reads_show_views_only() {
         assert!(!ics.contains("VALARM"), "{ics}");
     }
     assert!(matches!(
-        shared::object(&context.cal_store, &resolved, "confidential", false).await,
+        shared::object(
+            &context.cal_store,
+            &views(&context, &resolved).await,
+            "confidential",
+            false
+        )
+        .await,
         Err(Error::NotFound)
     ));
     // A query returns views: filters run on what the sharee sees
-    let found = shared::query(&context.cal_store, &resolved, CalendarQuery::default())
-        .await
-        .unwrap();
+    let found = shared::query(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        CalendarQuery::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|(_, o)| !o.get_ics().contains("Doctor")));
 
     // The owner's own view is unchanged
     let own = shared::objects(
         &context.cal_store,
-        &Resolved::for_tests(OWNER.to_owned(), CAL.to_owned(), ResolvedKind::Own),
+        &views(
+            &context,
+            &Resolved::for_tests(OWNER.to_owned(), CAL.to_owned(), ResolvedKind::Own),
+        )
+        .await,
     )
     .await
     .unwrap();
@@ -216,18 +321,20 @@ async fn test_sync_reports_hidden_as_removed() {
     let context = setup().await;
     owner_put(&context, "a", object("a", "SUMMARY:A\r\n")).await;
     let resolved = copy(Access::Read);
-    let (_, _, token) = shared::sync_changes(&context.cal_store, &resolved, 0)
-        .await
-        .unwrap();
+    let (_, _, token) =
+        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, 0)
+            .await
+            .unwrap();
     owner_put(
         &context,
         "a",
         object("a", "CLASS:CONFIDENTIAL\r\nSUMMARY:A\r\n"),
     )
     .await;
-    let (changed, removed, _) = shared::sync_changes(&context.cal_store, &resolved, token)
-        .await
-        .unwrap();
+    let (changed, removed, _) =
+        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, token)
+            .await
+            .unwrap();
     assert!(changed.is_empty());
     assert_eq!(removed, ["a"]);
 }
@@ -245,9 +352,14 @@ async fn test_write_keeps_owner_alarms() {
     .await;
 
     // The sharee sees no alarm; its view's ETag is what If-Match carries
-    let seen = shared::object(&context.cal_store, &resolved, "e", false)
-        .await
-        .unwrap();
+    let seen = shared::object(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        "e",
+        false,
+    )
+    .await
+    .unwrap();
     assert!(!seen.get_ics().contains("VALARM"));
     // The ETag of the stored object (with the alarm) is not the sharee's: 412
     let raw_etag = context
@@ -289,8 +401,11 @@ async fn test_write_keeps_owner_alarms() {
     )
     .await
     .unwrap();
-    // What the sharee sent (with its alarm) is not what is stored: no ETag
-    assert_eq!(etag, None);
+    // The sharee's alarm is its own: it sees it (so it gets an ETag), the owner does not
+    let seen = view(&context, SHAREE, "e").await.unwrap();
+    assert_eq!(etag, Some(seen.get_etag()));
+    assert!(seen.get_ics().contains("Sharee alarm"));
+    assert!(!seen.get_ics().contains("Owner alarm"));
     let ics = stored(&context, "e").await;
     assert!(ics.contains("SUMMARY:New"), "{ics}");
     assert!(ics.contains("Owner alarm"), "{ics}");
@@ -309,10 +424,16 @@ async fn test_write_keeps_owner_alarms() {
     .await
     .unwrap()
     .unwrap();
-    let seen = shared::object(&context.cal_store, &resolved, "e", false)
-        .await
-        .unwrap();
+    let seen = shared::object(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        "e",
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(etag, seen.get_etag());
+    assert!(!seen.get_ics().contains("VALARM"));
     assert!(stored(&context, "e").await.contains("Owner alarm"));
 }
 
@@ -354,21 +475,226 @@ async fn test_new_exception_inherits_master_alarms() {
 
 #[rstest]
 #[tokio::test]
-async fn test_new_objects_get_no_alarms() {
+async fn test_alarms_are_personal() {
     let context = setup().await;
-    let resolved = copy(Access::Write);
-    shared::put_object(
-        &context.cal_store,
-        &context.share_store,
-        &resolved,
+    share_with(&context, "carol").await;
+    let bob = format!("SUMMARY:New\r\n{SHAREE_ALARM}");
+    // A new object: the alarm belongs to who sent it
+    let etag = copy_put(&context, SHAREE, "n", object("n", &bob))
+        .await
+        .unwrap();
+    assert!(etag.is_some());
+    assert!(!stored(&context, "n").await.contains("VALARM"));
+    assert!(ics_of(&context, SHAREE, "n").await.contains("Sharee alarm"));
+    assert!(!ics_of(&context, "carol", "n").await.contains("VALARM"));
+
+    // Every write keeps the alarms of the others, and everyone hears of the change
+    let token = synctoken(&context).await;
+    let carol = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Carol alarm\r\nTRIGGER:-P1D\r\nEND:VALARM\r\n";
+    copy_put(
+        &context,
+        "carol",
         "n",
-        object("n", &format!("SUMMARY:New\r\n{SHAREE_ALARM}")),
-        true,
-        Preconditions::default(),
+        object("n", &format!("SUMMARY:New\r\n{carol}")),
     )
     .await
     .unwrap();
-    assert!(!stored(&context, "n").await.contains("VALARM"));
+    assert_eq!(logged_since(&context, token).await, vec!["n"]);
+    owner_put(
+        &context,
+        "n",
+        object("n", &format!("SUMMARY:Owner\r\n{ALARM}")),
+    )
+    .await;
+    for (sharee, own, other) in [
+        (SHAREE, "Sharee alarm", "Carol alarm"),
+        ("carol", "Carol alarm", "Sharee alarm"),
+    ] {
+        let ics = ics_of(&context, sharee, "n").await;
+        assert!(ics.contains("SUMMARY:Owner") && ics.contains(own), "{ics}");
+        assert!(
+            !ics.contains(other) && !ics.contains("Owner alarm"),
+            "{ics}"
+        );
+    }
+    // Reports and queries show the same as a single read
+    let resolved = copy(Access::Write);
+    let views = views(&context, &resolved).await;
+    for objects in [
+        shared::objects(&context.cal_store, &views).await.unwrap(),
+        shared::query(&context.cal_store, &views, CalendarQuery::default())
+            .await
+            .unwrap(),
+        shared::sync_changes(&context.cal_store, &views, 0)
+            .await
+            .unwrap()
+            .0,
+    ] {
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].1.get_ics(), ics_of(&context, SHAREE, "n").await);
+    }
+
+    // They end with the object, also if its name is used again
+    context
+        .cal_store
+        .delete_object(OWNER, CAL, "n", false)
+        .await
+        .unwrap();
+    owner_put(&context, "n", object("n", "SUMMARY:Again\r\n")).await;
+    assert!(!ics_of(&context, SHAREE, "n").await.contains("VALARM"));
+}
+
+#[rstest]
+#[tokio::test]
+async fn test_sharee_undoes_its_deletion() {
+    let context = setup().await;
+    share_with(&context, "carol").await;
+    owner_put(&context, "e", object("e", &format!("SUMMARY:x\r\n{ALARM}"))).await;
+    let with_alarm = || object("e", &format!("SUMMARY:x\r\n{SHAREE_ALARM}"));
+    copy_put(&context, "carol", "e", with_alarm())
+        .await
+        .unwrap();
+
+    copy_delete(&context, SHAREE, "e").await.unwrap();
+    // Only who deleted it may undo that
+    copy_rule(
+        copy_put(&context, "carol", "e", object("e", "")).await,
+        CopyRule::TrashHref,
+    );
+    copy_rule(
+        copy_put(&context, "carol", "e2", object("e", "")).await,
+        CopyRule::ForeignUid,
+    );
+    copy_rule(
+        copy_put(&context, SHAREE, "e", object("other", "")).await,
+        CopyRule::UidChanged,
+    );
+    copy_put(&context, SHAREE, "e", object("e", "SUMMARY:Back\r\n"))
+        .await
+        .unwrap();
+    // The alarms of the others are still there
+    assert!(
+        ics_of(&context, "carol", "e")
+            .await
+            .contains("Sharee alarm")
+    );
+    let ics = stored(&context, "e").await;
+    assert!(
+        ics.contains("SUMMARY:Back") && ics.contains("Owner alarm"),
+        "{ics}"
+    );
+
+    // Under a new name the object moves, also in the sync of the owner
+    copy_delete(&context, SHAREE, "e").await.unwrap();
+    let token = synctoken(&context).await;
+    copy_put(&context, SHAREE, "e2", object("e", "SUMMARY:Moved\r\n"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        view(&context, SHAREE, "e").await,
+        Err(Error::NotFound)
+    ));
+    assert!(
+        ics_of(&context, "carol", "e2")
+            .await
+            .contains("Sharee alarm")
+    );
+    let ics = stored(&context, "e2").await;
+    assert!(
+        ics.contains("SUMMARY:Moved") && ics.contains("Owner alarm"),
+        "{ics}"
+    );
+    assert_eq!(logged_since(&context, token).await, vec!["e2"]);
+
+    // What the owner deletes stays deleted, also after an earlier undo
+    context
+        .cal_store
+        .delete_object(OWNER, CAL, "e2", true)
+        .await
+        .unwrap();
+    copy_rule(
+        copy_put(&context, SHAREE, "e2", object("e", "")).await,
+        CopyRule::TrashHref,
+    );
+    copy_rule(
+        copy_put(&context, SHAREE, "e3", object("e", "")).await,
+        CopyRule::ForeignUid,
+    );
+}
+
+#[rstest]
+#[case(Policy::default())]
+#[case(Policy::new(1, 0).unwrap())]
+#[tokio::test]
+async fn test_author_keeps_its_private_objects(#[case] policy: Policy) {
+    let context = setup().await;
+    share_with(&context, "carol").await;
+    context
+        .share_store
+        .set_visibility(OWNER, CAL, policy)
+        .await
+        .unwrap();
+    let private = |summary: &str| {
+        object(
+            "p",
+            &format!("CLASS:PRIVATE\r\nSUMMARY:{summary}\r\n{SHAREE_ALARM}"),
+        )
+    };
+    let etag = copy_put(&context, SHAREE, "p", private("Doctor"))
+        .await
+        .unwrap();
+    // The author sees, changes and deletes it; so does the owner
+    assert_eq!(
+        etag,
+        Some(view(&context, SHAREE, "p").await.unwrap().get_etag())
+    );
+    let ics = ics_of(&context, SHAREE, "p").await;
+    assert!(
+        ics.contains("Doctor") && ics.contains("Sharee alarm"),
+        "{ics}"
+    );
+    copy_put(&context, SHAREE, "p", private("Dentist"))
+        .await
+        .unwrap();
+    assert!(stored(&context, "p").await.contains("Dentist"));
+    // Everyone else sees what the calendar's setting says
+    match view(&context, "carol", "p").await {
+        Ok(seen) => assert!(!seen.get_ics().contains("Dentist"), "{}", seen.get_ics()),
+        Err(err) => assert!(matches!(err, Error::NotFound)),
+    }
+    copy_rule(
+        copy_put(&context, "carol", "p", private("x")).await,
+        CopyRule::Level,
+    );
+    copy_delete(&context, SHAREE, "p").await.unwrap();
+    copy_put(&context, SHAREE, "p", private("Again"))
+        .await
+        .unwrap();
+    assert!(ics_of(&context, SHAREE, "p").await.contains("Again"));
+
+    // Private objects of the owner stay hidden from the sharee
+    owner_put(
+        &context,
+        "o",
+        object("o", "CLASS:PRIVATE\r\nSUMMARY:Secret\r\n"),
+    )
+    .await;
+    copy_rule(
+        copy_put(&context, SHAREE, "o", object("o", "")).await,
+        CopyRule::Level,
+    );
+    // Also under the name of an object the sharee created once
+    owner_put(
+        &context,
+        "p",
+        object("new", "CLASS:PRIVATE\r\nSUMMARY:Secret\r\n"),
+    )
+    .await;
+    for id in ["o", "p"] {
+        if let Ok(seen) = view(&context, SHAREE, id).await {
+            assert!(!seen.get_ics().contains("Secret"), "{}", seen.get_ics());
+        }
+    }
 }
 
 #[rstest]
@@ -483,7 +809,13 @@ async fn test_write_rules() {
     .await
     .unwrap();
     assert!(matches!(
-        shared::object(&context.cal_store, &resolved, "live", false).await,
+        shared::object(
+            &context.cal_store,
+            &views(&context, &resolved).await,
+            "live",
+            false
+        )
+        .await,
         Err(Error::NotFound)
     ));
     assert!(stored(&context, "live").await.contains("SUMMARY:Hidden"));
@@ -495,9 +827,14 @@ async fn test_races_with_the_owner() {
     let context = setup().await;
     let resolved = copy(Access::Write);
     owner_put(&context, "e", object("e", "SUMMARY:Shared\r\n")).await;
-    let seen = shared::object(&context.cal_store, &resolved, "e", false)
-        .await
-        .unwrap();
+    let seen = shared::object(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        "e",
+        false,
+    )
+    .await
+    .unwrap();
     let seen_if_match = if_match(&seen.get_etag());
     let put = |with_etag: bool| {
         let context = context.clone();
@@ -575,17 +912,25 @@ async fn test_moved_object_is_found_in_its_new_time_range() {
         time_end: NaiveDate::from_ymd_opt(year, 1, 31),
     };
     assert_eq!(
-        shared::query(&context.cal_store, &resolved, range(2027))
-            .await
-            .unwrap()
-            .len(),
+        shared::query(
+            &context.cal_store,
+            &views(&context, &resolved).await,
+            range(2027)
+        )
+        .await
+        .unwrap()
+        .len(),
         1
     );
     assert!(
-        shared::query(&context.cal_store, &resolved, range(2026))
-            .await
-            .unwrap()
-            .is_empty()
+        shared::query(
+            &context.cal_store,
+            &views(&context, &resolved).await,
+            range(2026)
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
 }
 
@@ -749,13 +1094,25 @@ async fn test_contacts_through_a_share() {
     )
     .await
     .unwrap();
-    // In the owner's trash bin, and never revived through the share
+    // In the owner's trash bin
     assert!(
         AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", true)
             .await
             .is_ok()
     );
-    copy_rule(put("c", card("Third")).await, CopyRule::TrashHref);
+    // The sharee may undo its own deletion, not one of the owner
+    put("c", card("Third")).await.unwrap();
+    assert!(
+        shared::address_object(&context.addr_store, &resolved, "c", false)
+            .await
+            .unwrap()
+            .get_vcf()
+            .contains("Third")
+    );
+    AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", "c", true)
+        .await
+        .unwrap();
+    copy_rule(put("c", card("Fourth")).await, CopyRule::TrashHref);
 }
 
 #[rstest]
@@ -992,10 +1349,15 @@ async fn test_conditional_delete_through_a_share() {
         object("e", &format!("SUMMARY:Old\r\n{ALARM}")),
     )
     .await;
-    let old_view = shared::object(&context.cal_store, &resolved, "e", false)
-        .await
-        .unwrap()
-        .get_etag();
+    let old_view = shared::object(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        "e",
+        false,
+    )
+    .await
+    .unwrap()
+    .get_etag();
     owner_put(
         &context,
         "e",
@@ -1050,10 +1412,15 @@ async fn test_conditional_delete_through_a_share() {
         .await,
         Err(Error::PreconditionFailed)
     ));
-    let view = shared::object(&context.cal_store, &resolved, "e", false)
-        .await
-        .unwrap()
-        .get_etag();
+    let view = shared::object(
+        &context.cal_store,
+        &views(&context, &resolved).await,
+        "e",
+        false,
+    )
+    .await
+    .unwrap()
+    .get_etag();
     delete(view).await.unwrap();
     assert!(
         context
@@ -1239,9 +1606,10 @@ async fn test_visibility_change_while_unshared_reaches_the_old_token() {
         .0
     };
     let resolved = resolve(context.clone()).await;
-    let (changed, _, token) = shared::sync_changes(&context.cal_store, &resolved, 0)
-        .await
-        .unwrap();
+    let (changed, _, token) =
+        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, 0)
+            .await
+            .unwrap();
     assert!(
         changed
             .iter()
@@ -1260,9 +1628,10 @@ async fn test_visibility_change_while_unshared_reaches_the_old_token() {
     assert_eq!(share.name, "cal_shared_by_user");
 
     let resolved = resolve(context.clone()).await;
-    let (changed, removed, _) = shared::sync_changes(&context.cal_store, &resolved, token)
-        .await
-        .unwrap();
+    let (changed, removed, _) =
+        shared::sync_changes(&context.cal_store, &views(&context, &resolved).await, token)
+            .await
+            .unwrap();
     assert!(changed.is_empty());
     assert_eq!(removed, ["p"]);
 }

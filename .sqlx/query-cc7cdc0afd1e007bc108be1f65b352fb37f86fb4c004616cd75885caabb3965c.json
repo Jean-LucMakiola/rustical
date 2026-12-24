@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, \"uid\", trashed_at)\n                SELECT principal, cal_id, id, ?, \"uid\", deleted_at FROM calendarobjects\n                    WHERE (principal, cal_id, id) = (?, ?, ?)\n                ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE\n                SET author = author AND \"uid\" = excluded.\"uid\",\n                    alarms = CASE WHEN \"uid\" = excluded.\"uid\" THEN alarms END,\n                    \"uid\" = excluded.\"uid\",\n                    trashed_at = excluded.trashed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "cc7cdc0afd1e007bc108be1f65b352fb37f86fb4c004616cd75885caabb3965c"
+}

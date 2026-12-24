@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM addressbook_object_sharees\n                WHERE (owner, addressbook_id, object_id, sharee) = (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "17b416203c12592af2b0153dbde527ff16dcefc5442a9a77e80ce98a650cb7fa"
+}

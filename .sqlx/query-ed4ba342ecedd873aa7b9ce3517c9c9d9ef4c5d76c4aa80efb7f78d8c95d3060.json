@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calendarobjects AS o SET id = ?1\n                WHERE (o.principal, o.cal_id, o.uid) = (?2, ?3, ?4) AND o.id != ?1\n                    AND EXISTS (\n                        SELECT 1 FROM calendar_object_sharees AS p\n                            WHERE (p.owner, p.cal_id, p.object_id, p.uid) = (o.principal, o.cal_id, o.id, o.uid)\n                            AND p.sharee = ?5 AND p.trashed_at = o.deleted_at)\n                    AND NOT EXISTS (\n                        SELECT 1 FROM calendarobjects WHERE (principal, cal_id, id) = (?2, ?3, ?1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "ed4ba342ecedd873aa7b9ce3517c9c9d9ef4c5d76c4aa80efb7f78d8c95d3060"
+}

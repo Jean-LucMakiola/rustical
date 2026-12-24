@@ -11,7 +11,8 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use rustical_ical::CalendarObject;
 use rustical_store::access::{self, Need};
 use rustical_store::auth::Principal;
-use rustical_store::{CalendarStore, Preconditions, shared};
+use rustical_store::shared::{self, Views};
+use rustical_store::{CalendarStore, Preconditions};
 use std::str::FromStr;
 use tracing::{instrument, warn};
 
@@ -30,7 +31,8 @@ pub async fn get_event<C: CalendarStore>(
     let (resolved, _calendar) = service.calendar(&principal, &calendar_id, false).await?;
     resolved.check(Need::Read)?;
 
-    let event = shared::object(service.cal_store.as_ref(), &resolved, &object_id, false).await?;
+    let views = Views::load_one(service.share_store.as_ref(), &resolved, &object_id).await?;
+    let event = shared::object(service.cal_store.as_ref(), &views, &object_id, false).await?;
 
     let mut resp = Response::builder().status(StatusCode::OK);
     let hdrs = resp.headers_mut().unwrap();
@@ -72,8 +74,9 @@ pub async fn put_event<C: CalendarStore>(
     if if_match.is_some() || if_none_match.is_some() {
         // The object as this path shows it: the ETag the client knows. Through a share the
         // write checks the conditions again in its transaction.
+        let views = Views::load_one(service.share_store.as_ref(), &resolved, &object_id).await?;
         let existing =
-            match shared::object(service.cal_store.as_ref(), &resolved, &object_id, false).await {
+            match shared::object(service.cal_store.as_ref(), &views, &object_id, false).await {
                 Ok(existing) => Some(existing),
                 Err(rustical_store::Error::NotFound) => None,
                 Err(err) => Err(err)?,

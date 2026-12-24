@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.uid, o.ics, o.deleted_at IS NOT NULL AS \"deleted!: bool\",\n                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS \"own_deletion!: bool\"\n                FROM calendarobjects AS o\n                LEFT JOIN calendar_object_sharees AS p\n                    ON (p.owner, p.cal_id, p.object_id, p.uid) = (o.principal, o.cal_id, o.id, o.uid)\n                    AND p.sharee = ?\n                WHERE (o.principal, o.cal_id, o.id) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "uid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "uid"
+          }
+        }
+      },
+      {
+        "name": "ics",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "ics"
+          }
+        }
+      },
+      {
+        "name": "deleted!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "own_deletion!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b14ff737524976efbb53f3efee2b60c082213cd213b31cf22eb721fb6f24e7c4"
+}

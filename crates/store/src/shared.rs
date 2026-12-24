@@ -7,78 +7,156 @@
 #![allow(clippy::missing_errors_doc)]
 use crate::access::{Need, Resolved, ResolvedKind};
 use crate::calendar_store::CalendarQuery;
-use crate::{AddressbookStore, CalendarStore, Error, Preconditions, ShareStore};
+use crate::{AddressbookStore, CalendarStore, Error, PersonalData, Preconditions, ShareStore};
 pub use headers::{ETag, IfMatch, IfNoneMatch};
 use rustical_ical::visibility::{self, FULL};
 pub use rustical_ical::{AddressObject, CalendarObject};
+use std::collections::HashMap;
 
 pub use rustical_ical::visibility::{
     BUSY, FULL as FULL_LEVEL, HIDDEN, Policy, TITLE, TITLE_LOCATION, level_of, view,
 };
 
-/// The level `object` has in `resolved`: [`FULL`] in an own collection
-#[must_use]
-pub fn level(resolved: &Resolved, object: &CalendarObject) -> u8 {
-    match resolved.kind() {
-        ResolvedKind::Own => FULL,
-        ResolvedKind::Copy { policy, .. } => level_of(object, *policy),
+/// A [`Resolved`] calendar with what its objects look like there: for a share with the personal
+/// data of the sharee (its own alarms, the objects it created)
+#[derive(Debug, Clone)]
+pub struct Views {
+    resolved: Resolved,
+    personal: HashMap<String, PersonalData>,
+}
+
+impl Views {
+    /// The views of all objects
+    pub async fn load(shares: &dyn ShareStore, resolved: &Resolved) -> Result<Self, Error> {
+        Self::load_for(shares, resolved, None).await
+    }
+
+    /// The view of one object
+    pub async fn load_one(
+        shares: &dyn ShareStore,
+        resolved: &Resolved,
+        object_id: &str,
+    ) -> Result<Self, Error> {
+        Self::load_for(shares, resolved, Some(object_id)).await
+    }
+
+    async fn load_for(
+        shares: &dyn ShareStore,
+        resolved: &Resolved,
+        object_id: Option<&str>,
+    ) -> Result<Self, Error> {
+        let personal = match resolved.kind() {
+            ResolvedKind::Own => vec![],
+            ResolvedKind::Copy { .. } => {
+                shares
+                    .personal_data(resolved.owner(), resolved.id(), resolved.home(), object_id)
+                    .await?
+            }
+        };
+        Ok(Self {
+            resolved: resolved.clone(),
+            personal: personal
+                .into_iter()
+                .map(|data| (data.object_id.clone(), data))
+                .collect(),
+        })
+    }
+
+    #[must_use]
+    pub const fn resolved(&self) -> &Resolved {
+        &self.resolved
+    }
+
+    /// The level the object has here: [`FULL`] in an own collection
+    #[must_use]
+    pub fn level(&self, object_id: &str, object: &CalendarObject) -> u8 {
+        match self.resolved.kind() {
+            ResolvedKind::Own => FULL,
+            ResolvedKind::Copy { policy, .. } => {
+                let author = self.personal.get(object_id).is_some_and(|data| data.author);
+                visibility::personal_level(object, *policy, author)
+            }
+        }
+    }
+
+    /// The object as it is shown here; `None` if it is hidden
+    #[must_use]
+    pub fn present(&self, object_id: &str, object: CalendarObject) -> Option<CalendarObject> {
+        match self.resolved.kind() {
+            ResolvedKind::Own => Some(object),
+            ResolvedKind::Copy { policy, .. } => {
+                let personal = self.personal.get(object_id);
+                visibility::personal_view(
+                    &object,
+                    *policy,
+                    personal.is_some_and(|data| data.author),
+                    personal.and_then(|data| data.alarms.as_deref()),
+                )
+            }
+        }
+    }
+
+    fn present_all(&self, objects: Vec<(String, CalendarObject)>) -> Vec<(String, CalendarObject)> {
+        objects
+            .into_iter()
+            .filter_map(|(id, object)| {
+                let object = self.present(&id, object)?;
+                Some((id, object))
+            })
+            .collect()
     }
 }
 
-/// `object` as `resolved` shows it; `None` if it is hidden there
-#[must_use]
-pub fn present(resolved: &Resolved, object: CalendarObject) -> Option<CalendarObject> {
-    match resolved.kind() {
-        ResolvedKind::Own => Some(object),
-        ResolvedKind::Copy { policy, .. } => visibility::view_for(&object, *policy),
+#[cfg(any(test, feature = "test"))]
+impl Views {
+    /// Views without personal data, for tests that cannot load them through a store
+    #[must_use]
+    pub fn for_tests(resolved: Resolved) -> Self {
+        Self {
+            resolved,
+            personal: HashMap::new(),
+        }
     }
-}
-
-fn present_all(
-    resolved: &Resolved,
-    objects: Vec<(String, CalendarObject)>,
-) -> Vec<(String, CalendarObject)> {
-    objects
-        .into_iter()
-        .filter_map(|(id, object)| Some((id, present(resolved, object)?)))
-        .collect()
 }
 
 /// The live objects of a calendar
 pub async fn objects(
     store: &dyn CalendarStore,
-    resolved: &Resolved,
+    views: &Views,
 ) -> Result<Vec<(String, CalendarObject)>, Error> {
+    let resolved = &views.resolved;
     let objects = store.get_objects(resolved.owner(), resolved.id()).await?;
-    Ok(present_all(resolved, objects))
+    Ok(views.present_all(objects))
 }
 
 /// One object of a calendar; through a share never one of the trash bin
 pub async fn object(
     store: &dyn CalendarStore,
-    resolved: &Resolved,
+    views: &Views,
     object_id: &str,
     show_deleted: bool,
 ) -> Result<CalendarObject, Error> {
+    let resolved = &views.resolved;
     let show_deleted = show_deleted && resolved.is_own();
     let object = store
         .get_object(resolved.owner(), resolved.id(), object_id, show_deleted)
         .await?;
-    present(resolved, object).ok_or(Error::NotFound)
+    views.present(object_id, object).ok_or(Error::NotFound)
 }
 
 /// Changes since `synctoken`: objects that are hidden now count as removed
 pub async fn sync_changes(
     store: &dyn CalendarStore,
-    resolved: &Resolved,
+    views: &Views,
     synctoken: i64,
 ) -> Result<(Vec<(String, CalendarObject)>, Vec<String>, i64), Error> {
+    let resolved = &views.resolved;
     let (changed, mut removed, synctoken) = store
         .sync_changes(resolved.owner(), resolved.id(), synctoken)
         .await?;
     let mut visible = Vec::with_capacity(changed.len());
     for (id, object) in changed {
-        match present(resolved, object) {
+        match views.present(&id, object) {
             Some(object) => visible.push((id, object)),
             None => removed.push(id),
         }
@@ -90,13 +168,14 @@ pub async fn sync_changes(
 /// views), never on the stored objects, or a filter would tell hidden content.
 pub async fn query(
     store: &dyn CalendarStore,
-    resolved: &Resolved,
+    views: &Views,
     query: CalendarQuery,
 ) -> Result<Vec<(String, CalendarObject)>, Error> {
+    let resolved = &views.resolved;
     let objects = store
         .calendar_query(resolved.owner(), resolved.id(), query)
         .await?;
-    Ok(present_all(resolved, objects))
+    Ok(views.present_all(objects))
 }
 
 /// Writes an object.

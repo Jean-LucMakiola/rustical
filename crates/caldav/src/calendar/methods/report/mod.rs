@@ -25,9 +25,9 @@ use rustical_dav_push::DavPushStore;
 use rustical_ical::CalendarObject;
 use rustical_store::{
     CalendarStore,
-    access::{self, Need, Resolved},
+    access::{self, Need},
     auth::Principal,
-    shared,
+    shared::Views,
 };
 use rustical_xml::{XmlDeserialize, XmlDocument};
 use sync_collection::handle_sync_collection;
@@ -64,7 +64,7 @@ fn objects_response(
     path: &str,
     principal: &str,
     read_only: bool,
-    resolved: &Resolved,
+    views: &Views,
     puri: &impl PrincipalUri,
     user: &Principal,
     prop: &PropfindType<CalendarObjectPropWrapperName>,
@@ -78,9 +78,15 @@ fn objects_response(
             object_id = rfc_3986_percent_encode(&object_id)
         );
 
-        let level = shared::level(resolved, &object);
-        let resource =
-            CalendarObjectResource::new(object, object_id, principal, resolved, read_only, level);
+        let level = views.level(&object_id, &object);
+        let resource = CalendarObjectResource::new(
+            object,
+            object_id,
+            principal,
+            views.resolved(),
+            read_only,
+            level,
+        );
         let response = match resource.propfind(&path, prop, None, puri, user) {
             Ok(response) => response,
             // NotFound is thrown when the expanded calendar object doesn't fall into the request
@@ -124,20 +130,21 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
     resolved.check(Need::Read)?;
     let read_only = calendar.read_only;
     let cal_store = service.cal_store.as_ref();
+    let views = Views::load(service.share_store.as_ref(), resolved).await?;
 
     let request = ReportRequest::parse_str(&body)?;
     let props = request.props();
 
     Ok(match &request {
         ReportRequest::CalendarQuery(cal_query) => {
-            let objects = get_objects_calendar_query(cal_query, resolved, cal_store).await?;
+            let objects = get_objects_calendar_query(cal_query, &views, cal_store).await?;
             objects_response(
                 objects,
                 vec![],
                 uri.path(),
                 &principal,
                 read_only,
-                resolved,
+                &views,
                 &puri,
                 &user,
                 props,
@@ -151,7 +158,7 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
                 resolved.owner(),
                 resolved.id(),
                 cal_store,
-                |object| shared::present(resolved, object),
+                |object_id, object| views.present(object_id, object),
             )
             .await?;
             objects_response(
@@ -160,7 +167,7 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
                 uri.path(),
                 &principal,
                 read_only,
-                resolved,
+                &views,
                 &puri,
                 &user,
                 props,
@@ -174,7 +181,7 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
                 &puri,
                 &user,
                 &principal,
-                resolved,
+                &views,
                 read_only,
                 cal_store,
             )
@@ -366,11 +373,11 @@ END:VCALENDAR"
             "/caldav/principal/user%40rustical.dev/cal",
             "user@rustical.dev",
             false,
-            &Resolved::for_tests(
+            &Views::for_tests(rustical_store::access::Resolved::for_tests(
                 "user@rustical.dev".to_string(),
                 "cal".to_string(),
                 rustical_store::access::ResolvedKind::Own,
-            ),
+            )),
             &CalDavPrincipalUri::new("/caldav"),
             &Principal {
                 id: "user@rustical.dev".to_string(),
@@ -427,11 +434,11 @@ END:VCALENDAR"
             "/caldav/principal/user%40rustical.dev/cal",
             "user@rustical.dev",
             false,
-            &Resolved::for_tests(
+            &Views::for_tests(rustical_store::access::Resolved::for_tests(
                 "user@rustical.dev".to_string(),
                 "cal".to_string(),
                 rustical_store::access::ResolvedKind::Own,
-            ),
+            )),
             &CalDavPrincipalUri::new("/caldav"),
             &Principal {
                 id: "user@rustical.dev".to_string(),

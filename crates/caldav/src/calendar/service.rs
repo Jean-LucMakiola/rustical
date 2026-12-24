@@ -15,7 +15,7 @@ use axum::handler::Handler;
 use rustical_dav::resource::{AxumMethods, MethodFunction, ResourceService};
 use rustical_dav_push::DavPushStore;
 use rustical_store::auth::Principal;
-use rustical_store::{CalendarStore, ShareStore, ShareViewUpdate, access, shared};
+use rustical_store::{CalendarStore, ShareStore, ShareViewUpdate, access, shared, shared::Views};
 use std::sync::Arc;
 use tower::Service;
 
@@ -103,11 +103,12 @@ impl<C: CalendarStore, DP: DavPushStore> ResourceService for CalendarResourceSer
         (principal, cal_id): &Self::PathComponents,
     ) -> Result<Vec<Self::MemberType>, Self::Error> {
         let calendar = self.resource(principal, cal_id, true).await?;
-        Ok(shared::objects(self.cal_store.as_ref(), &calendar.resolved)
+        let views = Views::load(self.share_store.as_ref(), &calendar.resolved).await?;
+        Ok(shared::objects(self.cal_store.as_ref(), &views)
             .await?
             .into_iter()
             .map(|(object_id, object)| {
-                let level = shared::level(&calendar.resolved, &object);
+                let level = views.level(&object_id, &object);
                 CalendarObjectResource::new(
                     object,
                     object_id,

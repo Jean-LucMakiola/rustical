@@ -21,8 +21,8 @@ pub use calendar_store::*;
 pub use combined_calendar_store::{CombinedCalendarStore, PrefixedCalendarStore};
 pub use secret::Secret;
 pub use share::{
-    Access, AddressbookShare, CalendarShare, CopyRule, Preconditions, ShareRejection, ShareStore,
-    ShareViewUpdate,
+    Access, AddressbookShare, CalendarShare, CopyRule, PersonalData, Preconditions, ShareRejection,
+    ShareStore, ShareViewUpdate,
 };
 
 pub use addressbook::Addressbook;

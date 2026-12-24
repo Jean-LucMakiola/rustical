@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.object_id, p.author AS \"author: bool\", p.alarms\n                FROM calendar_object_sharees AS p\n                JOIN calendarobjects AS o\n                    ON (o.principal, o.cal_id, o.id, o.uid) = (p.owner, p.cal_id, p.object_id, p.uid)\n                WHERE (p.owner, p.cal_id, p.sharee) = (?1, ?2, ?3)\n                    AND (?4 IS NULL OR p.object_id = ?4)\n                    AND (p.author OR p.alarms IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "name": "object_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_object_sharees",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "name": "author: bool",
+        "ordinal": 1,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "calendar_object_sharees",
+            "name": "author"
+          }
+        }
+      },
+      {
+        "name": "alarms",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_object_sharees",
+            "name": "alarms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ddd85134a530b17c3fdb8659e489f4e81f4b17a14d7fa20a795ca5f8795c77c8"
+}

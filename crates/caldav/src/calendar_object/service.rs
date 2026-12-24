@@ -11,7 +11,7 @@ use axum::{extract::Request, handler::Handler, response::Response};
 use futures_util::future::BoxFuture;
 use rustical_dav::resource::{AxumMethods, ResourceService};
 use rustical_store::access::{self, Resolved};
-use rustical_store::shared::{IfMatch, IfNoneMatch};
+use rustical_store::shared::{IfMatch, IfNoneMatch, Views};
 use rustical_store::{Calendar, CalendarStore, Preconditions, ShareStore, auth::Principal, shared};
 use serde::{Deserialize, Deserializer};
 use std::{convert::Infallible, sync::Arc};
@@ -93,9 +93,10 @@ impl<C: CalendarStore> ResourceService for CalendarObjectResourceService<C> {
         show_deleted: bool,
     ) -> Result<Self::Resource, Self::Error> {
         let (resolved, calendar) = self.calendar(principal, calendar_id, true).await?;
+        let views = Views::load_one(self.share_store.as_ref(), &resolved, object_id).await?;
         let object =
-            shared::object(self.cal_store.as_ref(), &resolved, object_id, show_deleted).await?;
-        let level = shared::level(&resolved, &object);
+            shared::object(self.cal_store.as_ref(), &views, object_id, show_deleted).await?;
+        let level = views.level(object_id, &object);
         Ok(CalendarObjectResource::new(
             object,
             object_id.to_owned(),
