@@ -1,8 +1,9 @@
 //! Sharing in the frontend: the shares of a collection (for its owner), the collections shared
 //! with the user, and how private and confidential objects appear in the user's shares.
 //!
-//! Plain HTML forms. Every POST must come from this host (Origin, else Referer): the session
-//! cookie alone would let another site of the same site post on the user's behalf.
+//! Plain HTML forms. Every POST must come from this host (Sec-Fetch-Site, else Origin, else
+//! Referer): the session cookie alone would let another site of the same site post on the user's
+//! behalf.
 use crate::pages::DefaultLayoutData;
 use crate::pages::user::{Section, UserPage};
 use askama::Template;
@@ -46,8 +47,19 @@ impl Kind {
     }
 }
 
-/// 403 unless the request comes from a page of this host
+/// 403 unless the request comes from a page of this host.
+///
+/// `Sec-Fetch-Site` decides if the browser sends it (every current one does over HTTPS): pages
+/// cannot set it, and it stays right behind a proxy that sets `Referrer-Policy: no-referrer`,
+/// with which browsers send `Origin: null` and no Referer even to the same host.
 fn check_same_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return if site == "same-origin" {
+            Ok(())
+        } else {
+            Err(StatusCode::FORBIDDEN)
+        };
+    }
     let host = headers.typed_get::<Host>().map(|host| host.to_string());
     let source = headers
         .get(http::header::ORIGIN)
