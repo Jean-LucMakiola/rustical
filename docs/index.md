@@ -22,7 +22,7 @@ a CalDAV/CardDAV server
 - Nextcloud login flow (In DAVx5 you can login through the Nextcloud flow and automatically generate an app token)
 - Apple configuration profiles (skip copy-pasting passwords and instead generate the configuration in the frontend)
 - **[OpenID Connect](setup/oidc.md)** support (with option to disable password login)
-- Group-based **sharing**
+- **[Sharing](setup/sharing.md)** of calendars and address books with users and groups, with private items and personal reminders
 
 ## Tested Clients
 
