@@ -1493,6 +1493,18 @@ mod frontend {
                 ("Referer", "http://evil.example/page"),
             ][..],
             &[("Host", "localhost")][..],
+            &[("Host", "localhost"), ("Origin", "null")][..],
+            // Another host of the same site, and one that claims to be this one
+            &[
+                ("Host", "localhost"),
+                ("Origin", "null"),
+                ("Sec-Fetch-Site", "same-site"),
+            ][..],
+            &[
+                ("Host", "localhost"),
+                ("Origin", "http://localhost"),
+                ("Sec-Fetch-Site", "cross-site"),
+            ][..],
         ] {
             let answer = call(
                 &app,
@@ -1543,6 +1555,21 @@ mod frontend {
                 ("Referer", "http://localhost/frontend/user"),
             ],
             "sharee=other&access=read",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+        // What browsers send from this host if a proxy sets Referrer-Policy: no-referrer
+        let answer = call(
+            &app,
+            "POST",
+            &format!("{SHARES}/add"),
+            Some(USER),
+            &[
+                ("Host", "localhost"),
+                ("Origin", "null"),
+                ("Sec-Fetch-Site", "same-origin"),
+            ],
+            "sharee=other&access=write",
         )
         .await;
         assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);

@@ -154,9 +154,10 @@ New `#[instrument]` attributes need `skip` for bodies, headers and objects
 
 ## Web pages
 
-Forms are plain HTML. Every `POST` must come from the same host (`Origin`, else `Referer`), as the
-session cookie alone would let another site of the same domain post for the user. The confirmation
-page repeats only what the user typed. The error after confirming does tell whether an address has
+Forms are plain HTML. Every `POST` must come from the same host, as the session cookie alone would
+let another site of the same domain post for the user. `Sec-Fetch-Site` decides, and only without
+it `Origin`, then `Referer`: behind a proxy that sets `Referrer-Policy: no-referrer`, browsers send
+`Origin: null` and no `Referer`. The confirmation page repeats only what the user typed. The error after confirming does tell whether an address has
 an account.
 
 ## Tests
