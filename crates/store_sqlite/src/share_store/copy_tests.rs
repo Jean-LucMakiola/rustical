@@ -2,7 +2,7 @@
 use crate::tests::{TestStoreContext, test_store_context};
 use chrono::NaiveDate;
 use rstest::rstest;
-use rustical_ical::visibility::Policy;
+use rustical_ical::visibility::{FULL, HIDDEN, Policy};
 use rustical_ical::{AddressObject, CalendarObject, CalendarObjectType};
 use rustical_store::access::{Resolved, ResolvedKind};
 use rustical_store::auth::{AuthenticationProvider, Principal, PrincipalType};
@@ -542,6 +542,34 @@ async fn test_alarms_are_personal() {
         .unwrap();
     owner_put(&context, "n", object("n", "SUMMARY:Again\r\n")).await;
     assert!(!ics_of(&context, SHAREE, "n").await.contains("VALARM"));
+}
+
+/// The owner hides private objects after a sync has resolved the share: the token it returns
+/// covers that change, so the objects must be reported as removed
+#[rstest]
+#[tokio::test]
+async fn test_sync_uses_the_current_policy() {
+    let context = setup().await;
+    let set = |private| {
+        let shares = context.share_store.clone();
+        async move {
+            let policy = Policy::new(private, 0).unwrap();
+            shares.set_visibility(OWNER, CAL, policy).await.unwrap();
+        }
+    };
+    set(FULL).await;
+    owner_put(&context, "p", object("p", "CLASS:PRIVATE\r\n")).await;
+    let resolved = resolved_for(&context, SHAREE).await;
+    let token = synctoken(&context).await;
+    set(HIDDEN).await;
+    let (views, changed, removed, new_token) =
+        shared::sync_changes(&context.cal_store, &context.share_store, &resolved, token)
+            .await
+            .unwrap();
+    assert!(new_token > token);
+    assert!(changed.is_empty());
+    assert_eq!(removed, ["p"]);
+    assert_eq!(views.level("p", &object("p", "CLASS:PRIVATE\r\n")), HIDDEN);
 }
 
 /// A share that ends and starts again has the same name: a client with a token from before must

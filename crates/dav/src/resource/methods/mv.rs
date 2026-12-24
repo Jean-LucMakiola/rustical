@@ -10,7 +10,7 @@ use matchit_serde::ParamsDeserializer;
 use serde::Deserialize;
 use tracing::instrument;
 
-#[instrument(skip(path, resource_service,))]
+#[instrument(skip(path, resource_service, header_map))]
 #[allow(clippy::too_many_arguments)]
 pub async fn axum_route_move<R: ResourceService>(
     Path(path): Path<R::PathComponents>,

@@ -638,7 +638,7 @@ impl SqliteCalendarStore {
         Ok(object)
     }
 
-    #[instrument]
+    #[instrument(skip(object))]
     async fn put_object_impl<'e, E: Executor<'e, Database = Sqlite>>(
         executor: E,
         principal: &str,
@@ -983,7 +983,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
         Self::restore_calendar_impl(&self.db, principal, id).await
     }
 
-    #[instrument]
+    #[instrument(skip(objects))]
     async fn import_calendar(
         &self,
         calendar: Calendar,
@@ -1056,7 +1056,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(objects))]
     async fn put_objects(
         &self,
         principal: &str,

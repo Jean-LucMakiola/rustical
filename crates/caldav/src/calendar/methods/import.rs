@@ -14,7 +14,7 @@ use rustical_store::access;
 use rustical_store::{Calendar, CalendarMetadata, CalendarStore, auth::Principal};
 use tracing::instrument;
 
-#[instrument(skip(resource_service))]
+#[instrument(skip(resource_service, body))]
 pub async fn route_import<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,

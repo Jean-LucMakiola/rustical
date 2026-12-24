@@ -114,7 +114,7 @@ fn objects_response(
     })
 }
 
-#[instrument(skip(service))]
+#[instrument(skip(service, body))]
 pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,

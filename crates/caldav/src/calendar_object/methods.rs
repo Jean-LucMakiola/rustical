@@ -45,7 +45,8 @@ pub async fn get_event<C: CalendarStore>(
     }
 }
 
-#[instrument(skip(service))]
+// Spans are logged with every message in them: no content and no credentials
+#[instrument(skip(service, header_map, body))]
 pub async fn put_event<C: CalendarStore>(
     Path(CalendarObjectPathComponents {
         principal,

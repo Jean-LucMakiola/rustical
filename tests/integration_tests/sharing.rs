@@ -2226,3 +2226,49 @@ async fn test_any_name_can_be_listed() {
     assert_eq!(home.status, StatusCode::MULTI_STATUS);
     assert!(home.body.contains("x%3Cy_shared_by_user"), "{}", home.body);
 }
+
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Messages are logged with the fields of their spans: neither may hold credentials or content
+#[rstest]
+#[tokio::test]
+async fn test_the_log_has_no_content_and_no_credentials() {
+    let (_context, app) = setup().await;
+    let log = Log::default();
+    let writer = log.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let invalid = "BEGIN:VCALENDAR\r\nSUMMARY:Secret plan\r\n";
+    let put = async |uri: &str, auth| {
+        let answer = call(&app, "PUT", uri, Some(auth), &[], invalid).await;
+        assert!(answer.status.is_client_error());
+    };
+    // Tests in other threads have no subscriber and may be the first to reach a span: tracing
+    // then remembers it as disabled until this
+    put(&format!("{OWN_CAL}/x.ics"), USER).await;
+    tracing::callsite::rebuild_interest_cache();
+    log.0.lock().unwrap().clear();
+    put(&format!("{OWN_CAL}/x.ics"), USER).await;
+    put(&format!("{TEAM_CAL}/x.ics"), ERIN).await;
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(log.matches("invalid calendar data").count(), 2, "{log}");
+    assert!(log.contains("put_event{"), "{log}");
+    assert!(!log.contains("Secret plan"), "{log}");
+    assert!(!log.to_lowercase().contains("authorization"), "{log}");
+}

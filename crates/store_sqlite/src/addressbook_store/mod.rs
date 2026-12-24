@@ -709,7 +709,7 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
         Self::restore_addressbook_impl(&self.db, principal, addressbook_id).await
     }
 
-    #[instrument]
+    #[instrument(skip(object))]
     async fn put_object(
         &self,
         principal: &str,

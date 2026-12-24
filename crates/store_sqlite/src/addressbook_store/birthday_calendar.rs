@@ -435,7 +435,7 @@ impl CalendarWriteStore for SqliteAddressbookStore {
         Self::restore_birthday_calendar_impl(&self.db, principal, id).await
     }
 
-    #[instrument]
+    #[instrument(skip(_objects))]
     async fn import_calendar(
         &self,
         _calendar: Calendar,
@@ -445,7 +445,7 @@ impl CalendarWriteStore for SqliteAddressbookStore {
         Err(Error::ReadOnly)
     }
 
-    #[instrument]
+    #[instrument(skip(_objects))]
     async fn put_objects(
         &self,
         _principal: &str,

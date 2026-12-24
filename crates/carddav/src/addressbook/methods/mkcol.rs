@@ -42,7 +42,7 @@ struct MkcolRequest {
     set: PropElement<MkcolAddressbookProp>,
 }
 
-#[instrument(skip(addr_store))]
+#[instrument(skip(addr_store, body))]
 pub async fn route_mkcol<AS: AddressbookStore, DP: DavPushStore>(
     Path((principal, addressbook_id)): Path<(String, String)>,
     user: Principal,

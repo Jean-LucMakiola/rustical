@@ -48,7 +48,7 @@ pub async fn get_object<AS: AddressbookStore>(
     }
 }
 
-#[instrument(skip(service, body))]
+#[instrument(skip(service, header_map, body))]
 pub async fn put_object<AS: AddressbookStore>(
     Path(AddressObjectPathComponents {
         principal,

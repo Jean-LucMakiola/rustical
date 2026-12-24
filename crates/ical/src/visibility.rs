@@ -53,7 +53,7 @@ impl Policy {
     }
 }
 
-/// How much text of alarms occurrences get from their master, over a whole object: far more than
+/// How much text of alarms is copied to further occurrences, over a whole object: far more than
 /// any calendar in use needs
 const MAX_COPIED_ALARMS: usize = 1 << 20;
 
@@ -251,27 +251,33 @@ impl Component {
     /// Gives every main component the alarms of its RECURRENCE-ID in `alarms`, an occurrence
     /// without an entry those of the master. All alarms it had are removed.
     ///
-    /// The alarms of the master are copied up to [`MAX_COPIED_ALARMS`] bytes, further
+    /// Alarms used more than once are copied up to [`MAX_COPIED_ALARMS`] bytes, further
     /// occurrences get none: many occurrences by one user must not multiply many alarms of another.
     fn replace_alarms(&mut self, alarms: &BTreeMap<Option<String>, Vec<Item>>) {
-        let of_master = alarms.get(&None);
-        let master_size = of_master.map_or(0, |alarms| {
-            let mut text = String::new();
-            for alarm in alarms {
-                alarm.emit(&mut text);
-            }
-            text.len()
-        });
+        // Size of the alarms in use, by the instance they are from
+        let mut used: BTreeMap<Option<String>, usize> = BTreeMap::new();
         let mut copied = 0;
         for component in self.main_components_mut() {
             component.remove_alarms();
-            let alarms = alarms.get(&component.recurrence_id()).or_else(|| {
-                copied += master_size;
-                of_master.filter(|_| copied <= MAX_COPIED_ALARMS)
-            });
-            if let Some(alarms) = alarms {
-                component.add_alarms(alarms);
+            let instance = component
+                .recurrence_id()
+                .filter(|id| alarms.contains_key(&Some(id.clone())));
+            let Some(alarms) = alarms.get(&instance) else {
+                continue;
+            };
+            if let Some(size) = used.get(&instance) {
+                copied += size;
+                if copied > MAX_COPIED_ALARMS {
+                    continue;
+                }
+            } else {
+                let mut text = String::new();
+                for alarm in alarms {
+                    alarm.emit(&mut text);
+                }
+                used.insert(instance, text.len());
             }
+            component.add_alarms(alarms);
         }
     }
 
@@ -806,6 +812,12 @@ mod tests {
         let many: Vec<_> = days.iter().map(|day| (day.as_str(), "")).collect();
         let alarms = alarms_of(&series(&alarm("Mine").repeat(400), &[])).unwrap();
         let seen = personal_view(&series("", &many), policy, false, Some(&alarms)).unwrap();
+        assert!(seen.get_ics().len() < 2 * MAX_COPIED_ALARMS);
+        assert!(seen.get_ics().matches("Mine").count() > 400);
+        // Nor on many overrides of the same occurrence
+        let alarms = alarms_of(&series("", &[(first, &alarm("Mine").repeat(400))])).unwrap();
+        let same = series("", &vec![(first, ""); 400]);
+        let seen = personal_view(&same, policy, false, Some(&alarms)).unwrap();
         assert!(seen.get_ics().len() < 2 * MAX_COPIED_ALARMS);
         assert!(seen.get_ics().matches("Mine").count() > 400);
         let alarms = alarms_of(&series(&alarm("Mine").repeat(3), &[])).unwrap();

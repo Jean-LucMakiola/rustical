@@ -18,7 +18,7 @@ use rustical_store::auth::Principal;
 use rustical_xml::XmlDocument;
 use tracing::instrument;
 
-#[instrument(skip(resource_service))]
+#[instrument(skip(resource_service, body))]
 pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,

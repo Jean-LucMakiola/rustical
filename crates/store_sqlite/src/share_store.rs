@@ -1449,6 +1449,13 @@ impl SqliteShareStore {
         if name_used {
             return Ok(());
         }
+        // The UID is only in the text of a contact: its start selects the few to parse. It is
+        // short and plain enough to be neither folded nor escaped there
+        let start: String = uid
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "-:.@_".contains(*c))
+            .take(30)
+            .collect();
         let trashed = sqlx::query!(
             r#"SELECT o.id, o.vcf,
                     p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
@@ -1457,15 +1464,16 @@ impl SqliteShareStore {
                     ON (p.owner, p.addressbook_id, p.object_id) = (o.principal, o.addressbook_id, o.id)
                     AND p.sharee = ?
                 WHERE (o.principal, o.addressbook_id) = (?, ?) AND o.deleted_at IS NOT NULL
+                    AND instr(o.vcf, ?) > 0
                 ORDER BY o.deleted_at DESC"#,
             sharee,
             owner,
-            addressbook_id
+            addressbook_id,
+            start
         )
         .fetch_all(&mut *conn)
         .await
         .map_err(crate::Error::from)?;
-        // The UID is only in the text of a contact
         let trashed: Vec<_> = trashed
             .into_iter()
             .filter(|row| {

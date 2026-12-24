@@ -65,7 +65,7 @@ struct MkcolRequest {
     set: PropElement,
 }
 
-#[instrument(skip(cal_store))]
+#[instrument(skip(cal_store, body))]
 pub async fn route_mkcalendar<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,

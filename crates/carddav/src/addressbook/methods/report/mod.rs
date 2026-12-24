@@ -107,7 +107,7 @@ fn objects_response(
     })
 }
 
-#[instrument(skip(service))]
+#[instrument(skip(service, body))]
 pub async fn route_report_addressbook<AS: AddressbookStore, DP: DavPushStore>(
     Path((principal, addressbook_id)): Path<(String, String)>,
     user: Principal,

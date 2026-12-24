@@ -146,8 +146,9 @@ pub async fn object(
 
 /// Changes since `synctoken`: objects that are hidden now count as removed.
 ///
-/// The personal data is read after the changes: what is written in between is newer than the
-/// returned token and comes with the next sync. The other way round it would be lost.
+/// The visibility policy and the personal data are read after the changes: what is written in
+/// between is newer than the returned token and comes with the next sync. The other way round it
+/// would be lost.
 pub async fn sync_changes(
     store: &dyn CalendarStore,
     shares: &dyn ShareStore,
@@ -157,7 +158,7 @@ pub async fn sync_changes(
     let (changed, mut removed, synctoken) = store
         .sync_changes(resolved.owner(), resolved.id(), synctoken)
         .await?;
-    let views = Views::load(shares, resolved).await?;
+    let views = Views::load(shares, &resolved.with_current_policy(shares).await?).await?;
     let mut visible = Vec::with_capacity(changed.len());
     for (id, object) in changed {
         match views.present(&id, object) {

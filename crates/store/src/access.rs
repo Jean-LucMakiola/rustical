@@ -104,6 +104,15 @@ impl Resolved {
         matches!(self.kind, ResolvedKind::Own)
     }
 
+    /// The same collection with the calendar's current visibility policy
+    pub(crate) async fn with_current_policy(&self, shares: &dyn ShareStore) -> Result<Self, Error> {
+        let mut resolved = self.clone();
+        if let ResolvedKind::Copy { policy, .. } = &mut resolved.kind {
+            *policy = shares.get_visibility(&self.owner, &self.id).await?;
+        }
+        Ok(resolved)
+    }
+
     fn own(owner: String, id: String) -> Self {
         Self {
             home: owner.clone(),
