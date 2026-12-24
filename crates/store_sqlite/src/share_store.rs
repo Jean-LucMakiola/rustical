@@ -285,7 +285,7 @@ impl SqliteShareStore {
         Ok(candidate)
     }
 
-    async fn _get_calendar_share(
+    async fn get_calendar_share_impl(
         tx: &mut Transaction<'_, Sqlite>,
         owner: &str,
         cal_id: &str,
@@ -306,7 +306,7 @@ impl SqliteShareStore {
         .transpose()
     }
 
-    async fn _get_addressbook_share(
+    async fn get_addressbook_share_impl(
         tx: &mut Transaction<'_, Sqlite>,
         owner: &str,
         addressbook_id: &str,
@@ -364,7 +364,7 @@ impl ShareStore for SqliteShareStore {
         Self::check_sharee(&mut tx, owner, &sharee).await?;
 
         let access_str = access.as_str();
-        if Self::_get_calendar_share(&mut tx, owner, cal_id, &sharee)
+        if Self::get_calendar_share_impl(&mut tx, owner, cal_id, &sharee)
             .await?
             .is_some()
         {
@@ -396,7 +396,7 @@ impl ShareStore for SqliteShareStore {
             .await
             .map_err(crate::Error::from)?;
         }
-        let share = Self::_get_calendar_share(&mut tx, owner, cal_id, &sharee)
+        let share = Self::get_calendar_share_impl(&mut tx, owner, cal_id, &sharee)
             .await?
             .ok_or(Error::NotFound)?;
         tx.commit().await.map_err(crate::Error::from)?;
@@ -595,7 +595,7 @@ impl ShareStore for SqliteShareStore {
         Self::check_sharee(&mut tx, owner, &sharee).await?;
 
         let access_str = access.as_str();
-        if Self::_get_addressbook_share(&mut tx, owner, addressbook_id, &sharee)
+        if Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
             .await?
             .is_some()
         {
@@ -630,7 +630,7 @@ impl ShareStore for SqliteShareStore {
             .await
             .map_err(crate::Error::from)?;
         }
-        let share = Self::_get_addressbook_share(&mut tx, owner, addressbook_id, &sharee)
+        let share = Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
             .await?
             .ok_or(Error::NotFound)?;
         tx.commit().await.map_err(crate::Error::from)?;
@@ -824,7 +824,7 @@ impl ShareStore for SqliteShareStore {
     #[instrument]
     async fn get_visibility(&self, owner: &str, cal_id: &str) -> Result<Policy, Error> {
         let mut conn = self.db.acquire().await.map_err(crate::Error::from)?;
-        Self::_get_visibility(&mut conn, owner, cal_id).await
+        Self::get_visibility_impl(&mut conn, owner, cal_id).await
     }
 
     #[instrument]
@@ -846,7 +846,7 @@ impl ShareStore for SqliteShareStore {
         .await
         .map_err(crate::Error::from)?
         .ok_or(Error::NotFound)?;
-        let old = Self::_get_visibility(&mut tx, owner, cal_id).await?;
+        let old = Self::get_visibility_impl(&mut tx, owner, cal_id).await?;
         if old == policy {
             return Ok(());
         }
@@ -921,7 +921,7 @@ impl ShareStore for SqliteShareStore {
             .map_err(crate::Error::from)?;
         Self::check_calendar_write(&mut tx, owner, cal_id, sharee).await?;
         let topic = Self::writable_calendar(&mut tx, owner, cal_id).await?;
-        let policy = Self::_get_visibility(&mut tx, owner, cal_id).await?;
+        let policy = Self::get_visibility_impl(&mut tx, owner, cal_id).await?;
         let row = sqlx::query!(
             r#"SELECT uid, ics, deleted_at IS NOT NULL AS "deleted!: bool" FROM calendarobjects
                 WHERE (principal, cal_id, id) = (?, ?, ?)"#,
@@ -1055,7 +1055,7 @@ impl ShareStore for SqliteShareStore {
             .map_err(crate::Error::from)?;
         Self::check_calendar_write(&mut tx, owner, cal_id, sharee).await?;
         let topic = Self::writable_calendar(&mut tx, owner, cal_id).await?;
-        let policy = Self::_get_visibility(&mut tx, owner, cal_id).await?;
+        let policy = Self::get_visibility_impl(&mut tx, owner, cal_id).await?;
         let ics = sqlx::query_scalar!(
             r#"SELECT ics FROM calendarobjects
                 WHERE (principal, cal_id, id) = (?, ?, ?) AND deleted_at IS NULL"#,
@@ -1243,7 +1243,7 @@ impl SqliteShareStore {
         }
     }
 
-    async fn _get_visibility(
+    async fn get_visibility_impl(
         conn: &mut SqliteConnection,
         owner: &str,
         cal_id: &str,
