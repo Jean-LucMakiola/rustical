@@ -126,12 +126,6 @@ async fn setup() -> TestStoreContext {
     context
 }
 
-async fn views(context: &TestStoreContext, resolved: &Resolved) -> shared::Views {
-    shared::Views::load(&context.share_store, resolved)
-        .await
-        .unwrap()
-}
-
 /// `cal` as `sharee` (with write access) sees it now
 async fn resolved_for(context: &TestStoreContext, sharee: &str) -> Resolved {
     let policy = context
