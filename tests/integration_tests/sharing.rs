@@ -2151,3 +2151,78 @@ async fn test_sharees_see_who_shares() {
     .await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
 }
+
+/// A name that one user chooses never breaks the listing of another
+#[rstest]
+#[tokio::test]
+async fn test_any_name_can_be_listed() {
+    let (context, app) = setup().await;
+    ok(
+        &app,
+        "PUT",
+        &format!("{TEAM_CAL}/%3C%60%25%3E.ics"),
+        ERIN,
+        &event_with("odd-uid", "SUMMARY:Odd\r\n"),
+    )
+    .await;
+    for (uri, auth) in [(OWN_CAL, USER), (BOB_CAL, BOB)] {
+        let href = format!("{uri}/%3C%60%25%3E.ics");
+        let list = call(&app, "PROPFIND", uri, Some(auth), DEPTH1, "").await;
+        assert_eq!(list.status, StatusCode::MULTI_STATUS);
+        assert!(list.body.contains(&href), "{}", list.body);
+        let sync = call(&app, "REPORT", uri, Some(auth), &[], &sync_collection("")).await;
+        assert!(sync.body.contains(&href), "{}", sync.body);
+        assert!(ok(&app, "GET", &href, auth, "").await.body.contains("Odd"));
+    }
+    // Also after its deletion, and as the name of a calendar
+    let token = sync_token(
+        &call(
+            &app,
+            "REPORT",
+            BOB_CAL,
+            Some(BOB),
+            &[],
+            &sync_collection(""),
+        )
+        .await
+        .body,
+    );
+    let odd = format!("{OWN_CAL}/%3C%60%25%3E.ics");
+    ok(&app, "DELETE", &odd, USER, "").await;
+    let sync = call(
+        &app,
+        "REPORT",
+        BOB_CAL,
+        Some(BOB),
+        &[],
+        &sync_collection(&token),
+    )
+    .await;
+    assert_eq!(sync.status, StatusCode::MULTI_STATUS);
+    assert!(sync.body.contains("%3C%60%25%3E.ics"), "{}", sync.body);
+
+    ok(
+        &app,
+        "MKCALENDAR",
+        "/caldav/principal/user/x%3Cy",
+        USER,
+        MKCALENDAR,
+    )
+    .await;
+    context
+        .share_store
+        .share_calendar("user", "x<y", "bob", Access::Read, Some("user"))
+        .await
+        .unwrap();
+    let home = call(
+        &app,
+        "PROPFIND",
+        "/caldav/principal/bob",
+        Some(BOB),
+        DEPTH1,
+        "",
+    )
+    .await;
+    assert_eq!(home.status, StatusCode::MULTI_STATUS);
+    assert!(home.body.contains("x%3Cy_shared_by_user"), "{}", home.body);
+}

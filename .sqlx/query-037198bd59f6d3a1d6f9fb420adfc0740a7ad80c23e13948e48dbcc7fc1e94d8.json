@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.id, o.vcf,\n                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS \"own_deletion!: bool\"\n                FROM addressobjects AS o\n                LEFT JOIN addressbook_object_sharees AS p\n                    ON (p.owner, p.addressbook_id, p.object_id) = (o.principal, o.addressbook_id, o.id)\n                    AND p.sharee = ?\n                WHERE (o.principal, o.addressbook_id) = (?, ?) AND o.deleted_at IS NOT NULL\n                ORDER BY o.deleted_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "vcf",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "vcf"
+          }
+        }
+      },
+      {
+        "name": "own_deletion!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "037198bd59f6d3a1d6f9fb420adfc0740a7ad80c23e13948e48dbcc7fc1e94d8"
+}

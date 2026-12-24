@@ -1118,6 +1118,17 @@ impl CalendarWriteStore for SqliteCalendarStore {
             .map_err(crate::Error::from)?;
 
         Self::delete_object_impl(&mut *tx, principal, cal_id, id, use_trashbin).await?;
+        // Only who deleted an object last can undo that
+        sqlx::query!(
+            r#"UPDATE calendar_object_sharees SET trashed_at = NULL
+                WHERE (owner, cal_id, object_id) = (?, ?, ?)"#,
+            principal,
+            cal_id,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
 
         let sync_token =
             Self::log_object_operation(&mut tx, principal, cal_id, id, ChangeOperation::Delete)

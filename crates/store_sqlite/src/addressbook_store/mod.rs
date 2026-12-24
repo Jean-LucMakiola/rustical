@@ -772,6 +772,17 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
 
         Self::delete_object_impl(&mut *tx, principal, addressbook_id, object_id, use_trashbin)
             .await?;
+        // Only who deleted a contact last can undo that
+        sqlx::query!(
+            r#"DELETE FROM addressbook_object_sharees
+                WHERE (owner, addressbook_id, object_id) = (?, ?, ?)"#,
+            principal,
+            addressbook_id,
+            object_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
 
         let sync_token = Self::log_object_operation(
             &mut tx,

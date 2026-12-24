@@ -606,6 +606,37 @@ async fn test_sharee_undoes_its_deletion() {
     );
     assert_eq!(logged_since(&context, token).await, vec!["e2"]);
 
+    // Only the last deletion counts, also within the same second
+    copy_delete(&context, SHAREE, "e2").await.unwrap();
+    context
+        .cal_store
+        .restore_object(OWNER, CAL, "e2")
+        .await
+        .unwrap();
+    copy_delete(&context, "carol", "e2").await.unwrap();
+    copy_rule(
+        copy_put(&context, SHAREE, "e2", object("e", "")).await,
+        CopyRule::TrashHref,
+    );
+    copy_put(&context, "carol", "e2", object("e", ""))
+        .await
+        .unwrap();
+    copy_delete(&context, SHAREE, "e2").await.unwrap();
+    context
+        .cal_store
+        .delete_object(OWNER, CAL, "e2", true)
+        .await
+        .unwrap();
+    copy_rule(
+        copy_put(&context, SHAREE, "e2", object("e", "")).await,
+        CopyRule::TrashHref,
+    );
+    context
+        .cal_store
+        .restore_object(OWNER, CAL, "e2")
+        .await
+        .unwrap();
+
     // What the owner deletes stays deleted, also after an earlier undo
     context
         .cal_store
@@ -1113,6 +1144,27 @@ async fn test_contacts_through_a_share() {
         .await
         .unwrap();
     copy_rule(put("c", card("Fourth")).await, CopyRule::TrashHref);
+    // Not under another name either
+    copy_rule(put("c2", card("Fourth")).await, CopyRule::ForeignUid);
+
+    // Its own deletion it can undo under another name: the contact moves
+    AddressbookWriteStore::restore_object(&context.addr_store, OWNER, "book", "c")
+        .await
+        .unwrap();
+    shared::delete_address_object(
+        &context.addr_store,
+        &context.share_store,
+        &resolved,
+        "c",
+        false,
+        Preconditions::default(),
+    )
+    .await
+    .unwrap();
+    put("c2", card("Fifth")).await.unwrap();
+    let get = |id| AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", id, true);
+    assert!(get("c2").await.unwrap().get_vcf().contains("Fifth"));
+    assert!(matches!(get("c").await, Err(Error::NotFound)));
 }
 
 #[rstest]

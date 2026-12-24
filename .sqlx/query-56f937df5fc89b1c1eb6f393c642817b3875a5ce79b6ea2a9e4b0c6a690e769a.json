@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calendar_object_sharees SET trashed_at = NULL\n                WHERE (owner, cal_id, object_id) = (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "56f937df5fc89b1c1eb6f393c642817b3875a5ce79b6ea2a9e4b0c6a690e769a"
+}

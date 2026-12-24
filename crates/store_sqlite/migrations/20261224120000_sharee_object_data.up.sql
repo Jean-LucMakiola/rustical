@@ -10,7 +10,8 @@ CREATE TABLE calendar_object_sharees (
     author BOOLEAN NOT NULL DEFAULT FALSE,
     -- The sharee's own alarms: a VCALENDAR of components with only RECURRENCE-ID and VALARMs
     alarms TEXT,
-    -- deleted_at of the object if the sharee moved it to the trash bin: only it may undo that
+    -- deleted_at of the object if the sharee moved it to the trash bin: only it may undo that.
+    -- Every other deletion clears this
     trashed_at DATETIME,
     PRIMARY KEY (owner, cal_id, sharee, object_id),
     CONSTRAINT fk_calendar_object_sharee_share FOREIGN KEY (owner, cal_id, sharee)
@@ -32,7 +33,7 @@ CREATE TABLE addressbook_object_sharees (
     CONSTRAINT fk_addressbook_object_sharee_share FOREIGN KEY (owner, addressbook_id, sharee)
     REFERENCES addressbook_shares (owner, addressbook_id, sharee) ON DELETE CASCADE,
     CONSTRAINT fk_addressbook_object_sharee_object FOREIGN KEY (owner, addressbook_id, object_id)
-    REFERENCES addressobjects (principal, addressbook_id, id) ON DELETE CASCADE
+    REFERENCES addressobjects (principal, addressbook_id, id) ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 CREATE INDEX idx_addressbook_object_sharees_object ON addressbook_object_sharees (owner, addressbook_id, object_id);

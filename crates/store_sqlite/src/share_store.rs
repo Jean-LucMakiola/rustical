@@ -1167,6 +1167,17 @@ impl ShareStore for SqliteShareStore {
         .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
+        // Only who deleted an object last can undo that
+        sqlx::query!(
+            r#"UPDATE calendar_object_sharees SET trashed_at = NULL
+                WHERE (owner, cal_id, object_id) = (?, ?, ?)"#,
+            owner,
+            cal_id,
+            object_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
         // So that the sharee, and only it, can undo this
         sqlx::query!(
             r#"INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, "uid", trashed_at)
@@ -1215,6 +1226,8 @@ impl ShareStore for SqliteShareStore {
             .map_err(crate::Error::from)?;
         Self::check_addressbook_write(&mut tx, owner, addressbook_id, sharee).await?;
         let topic = Self::live_addressbook(&mut tx, owner, addressbook_id).await?;
+        Self::claim_trashed_contact(&mut tx, owner, addressbook_id, sharee, object_id, &object)
+            .await?;
         let row = sqlx::query!(
             r#"SELECT o.vcf, o.deleted_at IS NOT NULL AS "deleted!: bool",
                     p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
@@ -1337,6 +1350,17 @@ impl ShareStore for SqliteShareStore {
         .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
+        // Only who deleted a contact last can undo that
+        sqlx::query!(
+            r#"DELETE FROM addressbook_object_sharees
+                WHERE (owner, addressbook_id, object_id) = (?, ?, ?)"#,
+            owner,
+            addressbook_id,
+            object_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
         // So that the sharee, and only it, can undo this
         sqlx::query!(
             r#"INSERT INTO addressbook_object_sharees (owner, addressbook_id, object_id, sharee, trashed_at)
@@ -1377,6 +1401,77 @@ impl SqliteShareStore {
                 err = format!("{err}"),
             );
         }
+    }
+
+    /// Undo of a deletion under a new name, as for calendar objects: a contact with the UID of
+    /// `object` that `sharee` moved to the trash bin gets the name `object_id`. If somebody else
+    /// deleted it, it stays deleted ([`CopyRule::ForeignUid`]).
+    async fn claim_trashed_contact(
+        conn: &mut SqliteConnection,
+        owner: &str,
+        addressbook_id: &str,
+        sharee: &str,
+        object_id: &str,
+        object: &AddressObject,
+    ) -> Result<(), Error> {
+        let Some(uid) = object.get_uid() else {
+            return Ok(());
+        };
+        let name_used = sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM addressobjects
+                WHERE (principal, addressbook_id, id) = (?, ?, ?)) AS "used!: bool""#,
+            owner,
+            addressbook_id,
+            object_id
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        if name_used {
+            return Ok(());
+        }
+        let trashed = sqlx::query!(
+            r#"SELECT o.id, o.vcf,
+                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
+                FROM addressobjects AS o
+                LEFT JOIN addressbook_object_sharees AS p
+                    ON (p.owner, p.addressbook_id, p.object_id) = (o.principal, o.addressbook_id, o.id)
+                    AND p.sharee = ?
+                WHERE (o.principal, o.addressbook_id) = (?, ?) AND o.deleted_at IS NOT NULL
+                ORDER BY o.deleted_at DESC"#,
+            sharee,
+            owner,
+            addressbook_id
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        // The UID is only in the text of a contact
+        let trashed: Vec<_> = trashed
+            .into_iter()
+            .filter(|row| {
+                AddressObject::from_vcf(row.vcf.clone())
+                    .is_ok_and(|stored| stored.get_uid() == Some(uid))
+            })
+            .collect();
+        let Some(own) = trashed.iter().find(|row| row.own_deletion) else {
+            return if trashed.is_empty() {
+                Ok(())
+            } else {
+                Err(CopyRule::ForeignUid.into())
+            };
+        };
+        sqlx::query!(
+            r#"UPDATE addressobjects SET id = ? WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
+            object_id,
+            owner,
+            addressbook_id,
+            own.id
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        Ok(())
     }
 
     async fn personal_data_impl(

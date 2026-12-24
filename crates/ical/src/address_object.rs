@@ -54,6 +54,11 @@ impl AddressObject {
     }
 
     #[must_use]
+    pub fn get_uid(&self) -> Option<&str> {
+        self.inner.get_uid()
+    }
+
+    #[must_use]
     pub fn get_vcf(&self) -> &str {
         self.vcf.get_or_init(|| self.inner.generate_string())
     }

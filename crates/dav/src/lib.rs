@@ -50,8 +50,13 @@ const RFC_3986: &AsciiSet = &CONTROLS
     .add(b',')
     .add(b';')
     .add(b'=')
-    // Not in RFC 3986 but also necessary
-    .add(b' ');
+    // A name is not encoded yet: `a%41` is not `aA`
+    .add(b'%')
+    // Not in RFC 3986 but also necessary: `http::Uri` refuses them
+    .add(b' ')
+    .add(b'<')
+    .add(b'>')
+    .add(b'`');
 
 #[inline]
 #[must_use]
@@ -70,6 +75,21 @@ mod tests {
     #[case("slash/slash", "slash%2Fslash")]
     fn test_percent_encoding(#[case] input: &str, #[case] expected_result: &str) {
         assert_eq!(&rfc_3986_percent_encode(input).to_string(), expected_result);
+    }
+
+    /// Paths are built from names that clients choose: every name must give a valid URI
+    #[test]
+    fn test_every_name_is_a_uri() {
+        for name in (0..=0xff).map(char::from).chain(['€', '日', '\u{1f600}']) {
+            let name = format!("a{name}41");
+            let encoded = rfc_3986_percent_encode(&name).to_string();
+            let uri: http::Uri = format!("/caldav/{encoded}.ics").parse().unwrap();
+            let last = uri.path().strip_prefix("/caldav/").unwrap();
+            let decoded = percent_encoding::percent_decode_str(last)
+                .decode_utf8()
+                .unwrap();
+            assert_eq!(decoded, format!("{name}.ics"));
+        }
     }
 }
 
