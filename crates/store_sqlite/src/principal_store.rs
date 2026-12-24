@@ -1,4 +1,7 @@
-use crate::BEGIN_IMMEDIATE;
+use crate::{
+    BEGIN_IMMEDIATE, ChangeOperation, calendar_store::SqliteCalendarStore,
+    share_store::SqliteShareStore,
+};
 use async_trait::async_trait;
 use password_hash::{CustomizedPasswordHasher, phc::Salt};
 use pbkdf2::Params;
@@ -119,10 +122,46 @@ impl AuthenticationProvider for SqlitePrincipalStore {
 
     #[instrument]
     async fn remove_principal(&self, id: &str) -> Result<(), Error> {
-        sqlx::query!(r#"DELETE FROM principals WHERE id = ?"#, id)
-            .execute(&self.db)
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(crate::Error::from)?;
+        // Nobody else can see the private objects it created in shared calendars. The others stay
+        for object in SqliteShareStore::authored_objects(&mut tx, id, None).await? {
+            if object.public {
+                continue;
+            }
+            sqlx::query!(
+                r#"DELETE FROM calendarobjects WHERE (principal, cal_id, id) = (?, ?, ?)"#,
+                object.owner,
+                object.cal_id,
+                object.object_id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+            SqliteCalendarStore::log_object_operation(
+                &mut tx,
+                &object.owner,
+                &object.cal_id,
+                &object.object_id,
+                ChangeOperation::Delete,
+            )
+            .await?;
+        }
+        sqlx::query!(
+            r#"DELETE FROM calendar_object_authors WHERE author = ?"#,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
+        sqlx::query!(r#"DELETE FROM principals WHERE id = ?"#, id)
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+        tx.commit().await.map_err(crate::Error::from)?;
         Ok(())
     }
 

@@ -11,11 +11,7 @@ use http::{HeaderValue, Method, StatusCode, header};
 use rustical_dav::rfc_3986_percent_encode;
 use rustical_dav_push::DavPushStore;
 use rustical_store::access::{self, Need};
-use rustical_store::{
-    CalendarStore,
-    auth::Principal,
-    shared::{self, Views},
-};
+use rustical_store::{CalendarStore, auth::Principal, shared};
 use std::str::FromStr;
 use tracing::instrument;
 
@@ -31,9 +27,13 @@ pub async fn route_get<C: CalendarStore, DP: DavPushStore>(
     let (resolved, calendar) = (resource.resolved, resource.cal);
     resolved.check(Need::Read)?;
 
-    let views = Views::load(service.share_store.as_ref(), &resolved).await?;
-    let objects = shared::objects(service.cal_store.as_ref(), &views)
-        .await?
+    let (_, objects) = shared::objects(
+        service.cal_store.as_ref(),
+        service.share_store.as_ref(),
+        &resolved,
+    )
+    .await?;
+    let objects = objects
         .into_iter()
         .map(|(_, object)| object.into())
         .collect();

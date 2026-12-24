@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.principal, o.cal_id, o.id, o.ics FROM calendar_object_authors AS a\n                JOIN calendarobjects AS o\n                    ON (o.principal, o.cal_id, o.id, o.uid) = (a.owner, a.cal_id, a.object_id, a.uid)\n                WHERE a.author = ?1 AND (?2 IS NULL OR (a.owner, a.cal_id) = (?2, ?3))",
+  "describe": {
+    "columns": [
+      {
+        "name": "principal",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "principal"
+          }
+        }
+      },
+      {
+        "name": "cal_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "cal_id"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "ics",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "ics"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7955ed819f613ca196b3cc8b9f359dd71f2146c5fc4cede3342d69b9b03a792e"
+}

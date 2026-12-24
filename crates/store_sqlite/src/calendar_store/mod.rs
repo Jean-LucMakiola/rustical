@@ -5,11 +5,12 @@ use async_trait::async_trait;
 use caldata::parser::ParserError;
 use chrono::{DateTime, TimeDelta};
 use regex::Regex;
+use rustical_ical::visibility::Classes;
 use rustical_ical::{CalendarObject, CalendarObjectType};
 use rustical_store::calendar_store::{CalendarQuery, CalendarReadStore, CalendarWriteStore};
 use rustical_store::synctoken::format_synctoken;
 use rustical_store::{
-    Calendar, CalendarMetadata, CalendarStorePruneDeleted, CollectionMetadata, Error,
+    Calendar, CalendarMetadata, CalendarStorePruneDeleted, CollectionMetadata, CopyRule, Error,
 };
 use rustical_store::{CollectionOperation, CollectionOperationInfo};
 use sqlx::types::chrono::NaiveDateTime;
@@ -542,6 +543,77 @@ impl SqliteCalendarStore {
         .map_err(Into::into)
     }
 
+    /// Whether the owner of the calendar may write this object, in the transaction of the write:
+    /// what a sharee created and did not make PUBLIC is hidden from it
+    async fn hidden_from_owner(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+    ) -> Result<bool, Error> {
+        let ics = Self::ics_of_sharee(conn, principal, cal_id, object_id).await?;
+        Ok(ics.is_some_and(|ics| !Classes::of(&ics).is_public()))
+    }
+
+    /// The stored object if a sharee created it, also in the trash bin
+    async fn ics_of_sharee(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+    ) -> Result<Option<String>, Error> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT o.ics FROM calendarobjects AS o
+                JOIN calendar_object_authors AS a
+                    ON (a.owner, a.cal_id, a.object_id, a.uid) = (o.principal, o.cal_id, o.id, o.uid)
+                WHERE (o.principal, o.cal_id, o.id) = (?, ?, ?)"#,
+            principal,
+            cal_id,
+            object_id
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?)
+    }
+
+    /// The rules for a write of the owner to an object of a sharee: it must see the object, and
+    /// only who created an object decides who sees it
+    async fn check_owner_write(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        object: &CalendarObject,
+    ) -> Result<(), Error> {
+        let Some(stored) = Self::ics_of_sharee(&mut *conn, principal, cal_id, object_id).await?
+        else {
+            return Ok(());
+        };
+        let class = Classes::of(&stored);
+        if !class.is_public() {
+            return Err(CopyRule::Level.into());
+        }
+        // With another UID the owner's object takes the place of the sharee's
+        let uid = object.get_uid();
+        let replaced = sqlx::query!(
+            r#"DELETE FROM calendar_object_authors
+                WHERE (owner, cal_id, object_id) = (?, ?, ?) AND "uid" != ?"#,
+            principal,
+            cal_id,
+            object_id,
+            uid
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?
+        .rows_affected()
+            > 0;
+        if !replaced && !Classes::of(object.get_ics()).same_class(class) {
+            return Err(CopyRule::Class.into());
+        }
+        Ok(())
+    }
+
     async fn list_objects_impl<'e, E: Executor<'e, Database = Sqlite>>(
         executor: E,
         principal: &str,
@@ -550,16 +622,28 @@ impl SqliteCalendarStore {
         struct ObjectEntry {
             length: u64,
             deleted: bool,
+            ics_of_sharee: Option<String>,
         }
         Ok(sqlx::query_as!(
             ObjectEntry,
-            "SELECT length(ics) AS 'length!: u64', deleted_at AS 'deleted!: bool' FROM calendarobjects WHERE principal = ? AND cal_id = ?",
+            r#"SELECT length(o.ics) AS "length!: u64", o.deleted_at AS "deleted!: bool",
+                    CASE WHEN a.author IS NOT NULL THEN o.ics END AS "ics_of_sharee?: String"
+                FROM calendarobjects AS o
+                LEFT JOIN calendar_object_authors AS a
+                    ON (a.owner, a.cal_id, a.object_id, a.uid) = (o.principal, o.cal_id, o.id, o.uid)
+                WHERE o.principal = ? AND o.cal_id = ?"#,
             principal,
             cal_id
         )
         .fetch_all(executor)
         .await.map_err(crate::Error::from)?
         .into_iter()
+        // The counts are for the owner
+        .filter(|row| {
+            row.ics_of_sharee
+                .as_ref()
+                .is_none_or(|ics| Classes::of(ics).is_public())
+        })
         .map(|row| (row.length, row.deleted))
         .collect())
     }
@@ -1088,6 +1172,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
                 )
                 .await?,
             );
+            Self::check_owner_write(&mut tx, principal, cal_id, &object_id, &object).await?;
             Self::put_object_impl(&mut *tx, principal, cal_id, &object_id, &object, overwrite)
                 .await?;
         }
@@ -1117,6 +1202,9 @@ impl CalendarWriteStore for SqliteCalendarStore {
             .await
             .map_err(crate::Error::from)?;
 
+        if Self::hidden_from_owner(&mut tx, principal, cal_id, id).await? {
+            return Err(Error::NotFound);
+        }
         Self::delete_object_impl(&mut *tx, principal, cal_id, id, use_trashbin).await?;
         // Only who deleted an object last can undo that
         sqlx::query!(
@@ -1156,6 +1244,9 @@ impl CalendarWriteStore for SqliteCalendarStore {
             .await
             .map_err(crate::Error::from)?;
 
+        if Self::hidden_from_owner(&mut tx, principal, cal_id, object_id).await? {
+            return Err(Error::NotFound);
+        }
         Self::restore_object_impl(&mut *tx, principal, cal_id, object_id).await?;
 
         let sync_token =

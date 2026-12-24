@@ -342,6 +342,19 @@ impl Classes {
         matches!(self, Self::Readable { .. })
     }
 
+    /// Whether every component is PUBLIC (also without a CLASS)
+    #[must_use]
+    pub const fn is_public(self) -> bool {
+        matches!(
+            self,
+            Self::Readable {
+                confidential: false,
+                private: false,
+                ..
+            }
+        )
+    }
+
     /// Whether both have the same effective CLASS, so the same level under every policy. A missing
     /// CLASS is PUBLIC, as everywhere here. `false` if one of them is unreadable.
     #[must_use]
@@ -626,13 +639,36 @@ pub fn alarms_of(object: &CalendarObject) -> Option<String> {
     )
 }
 
-/// The level of `object` for one sharee: who created an object (`author`) sees it in full
+/// Who created an object of a shared calendar, as seen by one of its users
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Creator {
+    /// The one who looks at it
+    Viewer,
+    /// The owner of the calendar, who set the [`Policy`] for its private objects
+    Owner,
+    /// Another sharee
+    Other,
+}
+
+/// The level of `object` for one sharee. Who created an object sees it in full. The policy is for
+/// the owner's objects: what another sharee created and did not make PUBLIC is always hidden.
 #[must_use]
-pub fn personal_level(object: &CalendarObject, policy: Policy, author: bool) -> u8 {
-    if author {
-        FULL
+pub fn personal_level(object: &CalendarObject, policy: Policy, creator: Creator) -> u8 {
+    match creator {
+        Creator::Viewer => FULL,
+        Creator::Owner => level_of(object, policy),
+        Creator::Other => owner_level(object, creator),
+    }
+}
+
+/// The level of `object` for the owner of the calendar: [`FULL`], but [`HIDDEN`] if a sharee
+/// created it and did not make it PUBLIC
+#[must_use]
+pub fn owner_level(object: &CalendarObject, creator: Creator) -> u8 {
+    if creator == Creator::Other && !Classes::of(object.get_ics()).is_public() {
+        HIDDEN
     } else {
-        level_of(object, policy)
+        FULL
     }
 }
 
@@ -642,10 +678,10 @@ pub fn personal_level(object: &CalendarObject, policy: Policy, author: bool) -> 
 pub fn personal_view(
     object: &CalendarObject,
     policy: Policy,
-    author: bool,
+    creator: Creator,
     alarms: Option<&str>,
 ) -> Option<CalendarObject> {
-    let level = personal_level(object, policy, author);
+    let level = personal_level(object, policy, creator);
     let seen = view(object, level)?;
     let Some(alarms) = alarms.filter(|_| level >= FULL) else {
         return Some(seen);
@@ -772,12 +808,12 @@ mod tests {
         // What it sent is what it sees
         let stored = with_stored_alarms(&mine, None).unwrap();
         assert!(!stored.get_ics().contains("VALARM"));
-        let seen = personal_view(&stored, policy, false, Some(&alarms)).unwrap();
+        let seen = personal_view(&stored, policy, Creator::Owner, Some(&alarms)).unwrap();
         assert_eq!(seen.get_ics(), mine.get_ics());
 
         // An occurrence the owner adds has the alarm of the series, those of the owner are gone
         let stored = series(&alarm("Owner"), &[(first, &alarm("Owner")), (second, "")]);
-        let seen = personal_view(&stored, policy, false, Some(&alarms)).unwrap();
+        let seen = personal_view(&stored, policy, Creator::Owner, Some(&alarms)).unwrap();
         assert_eq!(
             seen.get_ics(),
             series(&alarm("Mine"), &[(first, ""), (second, &alarm("Mine"))]).get_ics()
@@ -794,7 +830,7 @@ mod tests {
             .replace("RECURRENCE-ID:", "RECURRENCE-ID;TZID=Europe/Berlin:")
             .replace("T100000Z", "T110000");
         let zoned = CalendarObject::from_ics(zoned).unwrap();
-        let seen = personal_view(&zoned, policy, false, Some(&alarms)).unwrap();
+        let seen = personal_view(&zoned, policy, Creator::Owner, Some(&alarms)).unwrap();
         assert_eq!(seen.get_ics().matches("Mine").count(), 2);
 
         // Overrides of one occurrence and of all from it on
@@ -813,7 +849,8 @@ mod tests {
         );
         let mine = CalendarObject::from_ics(mine).unwrap();
         let stored = with_stored_alarms(&mine, None).unwrap();
-        let seen = personal_view(&stored, policy, false, alarms_of(&mine).as_deref()).unwrap();
+        let seen =
+            personal_view(&stored, policy, Creator::Owner, alarms_of(&mine).as_deref()).unwrap();
         assert_eq!(seen.get_ics(), mine.get_ics());
 
         // Dismissing and snoozing in Thunderbird
@@ -821,9 +858,10 @@ mod tests {
         let mine = series(&format!("{dismissed}{}", alarm("Mine")), &[]);
         let stored = with_stored_alarms(&mine, Some(&series(&alarm("Owner"), &[]))).unwrap();
         assert!(!stored.get_ics().contains("X-MOZ"));
-        let seen = personal_view(&stored, policy, false, alarms_of(&mine).as_deref()).unwrap();
+        let seen =
+            personal_view(&stored, policy, Creator::Owner, alarms_of(&mine).as_deref()).unwrap();
         assert_eq!(seen.get_ics(), mine.get_ics());
-        let seen = personal_view(&mine, policy, false, None).unwrap();
+        let seen = personal_view(&mine, policy, Creator::Owner, None).unwrap();
         assert!(!seen.get_ics().contains("X-MOZ") && !seen.get_ics().contains("VALARM"));
 
         // Many alarms on many occurrences do not multiply without limit
@@ -832,29 +870,55 @@ mod tests {
             .collect();
         let many: Vec<_> = days.iter().map(|day| (day.as_str(), "")).collect();
         let alarms = alarms_of(&series(&alarm("Mine").repeat(400), &[])).unwrap();
-        let seen = personal_view(&series("", &many), policy, false, Some(&alarms)).unwrap();
+        let seen =
+            personal_view(&series("", &many), policy, Creator::Owner, Some(&alarms)).unwrap();
         assert!(seen.get_ics().len() < 2 * MAX_COPIED_ALARMS);
         assert!(seen.get_ics().matches("Mine").count() > 400);
         // Nor on many overrides of the same occurrence
         let alarms = alarms_of(&series("", &[(first, &alarm("Mine").repeat(400))])).unwrap();
         let same = series("", &vec![(first, ""); 400]);
-        let seen = personal_view(&same, policy, false, Some(&alarms)).unwrap();
+        let seen = personal_view(&same, policy, Creator::Owner, Some(&alarms)).unwrap();
         assert!(seen.get_ics().len() < 2 * MAX_COPIED_ALARMS);
         assert!(seen.get_ics().matches("Mine").count() > 400);
         let alarms = alarms_of(&series(&alarm("Mine").repeat(3), &[])).unwrap();
-        let seen = personal_view(&series("", &many), policy, false, Some(&alarms)).unwrap();
+        let seen =
+            personal_view(&series("", &many), policy, Creator::Owner, Some(&alarms)).unwrap();
         assert_eq!(seen.get_ics().matches("Mine").count(), 3 * 401);
 
         // Never on less than the full object, and unreadable alarms hide nothing
         let private = CalendarObject::from_ics(ics("CLASS:PRIVATE\r\nSUMMARY:x\r\n")).unwrap();
         let busy = Policy::new(BUSY, HIDDEN).unwrap();
-        let view = |author, alarms| personal_view(&private, busy, author, alarms).unwrap();
+        let view = |creator, alarms| personal_view(&private, busy, creator, alarms).unwrap();
         let own = alarm("Mine");
         let alarms =
             format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{own}END:VEVENT\r\nEND:VCALENDAR\r\n");
-        assert!(!view(false, Some(&alarms)).get_ics().contains("VALARM"));
-        assert!(view(true, Some(&alarms)).get_ics().contains("Mine"));
-        assert!(view(true, Some("broken")).get_ics().contains("SUMMARY:x"));
-        assert!(personal_view(&private, policy, false, None).is_none());
+        assert!(
+            !view(Creator::Owner, Some(&alarms))
+                .get_ics()
+                .contains("VALARM")
+        );
+        assert!(
+            view(Creator::Viewer, Some(&alarms))
+                .get_ics()
+                .contains("Mine")
+        );
+        assert!(
+            view(Creator::Viewer, Some("broken"))
+                .get_ics()
+                .contains("SUMMARY:x")
+        );
+        assert!(personal_view(&private, policy, Creator::Owner, None).is_none());
+
+        // Private objects of a sharee: nobody else sees them, whatever the owner sets
+        let everything = Policy::new(FULL, FULL).unwrap();
+        for class in ["PRIVATE", "CONFIDENTIAL", "X-OTHER"] {
+            let private = CalendarObject::from_ics(ics(&format!("CLASS:{class}\r\n"))).unwrap();
+            assert_eq!(personal_level(&private, everything, Creator::Other), HIDDEN);
+            assert_eq!(owner_level(&private, Creator::Other), HIDDEN);
+            assert_eq!(owner_level(&private, Creator::Owner), FULL);
+        }
+        let public = CalendarObject::from_ics(ics("CLASS:PUBLIC\r\n")).unwrap();
+        assert_eq!(personal_level(&public, policy, Creator::Other), FULL);
+        assert_eq!(owner_level(&public, Creator::Other), FULL);
     }
 }

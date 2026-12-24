@@ -24,26 +24,22 @@ pub async fn get_objects_calendar_multiget<C: CalendarReadStore>(
     cal_id: &str,
     store: &C,
 ) -> Result<(Vec<(String, CalendarObject)>, Vec<Uri>), Error> {
-    get_objects_calendar_multiget_presented(
-        request,
-        collection_uri,
-        principal,
-        cal_id,
-        store,
-        |_, object| Some(object),
-    )
-    .await
+    let (found, not_found) =
+        get_stored_objects(request, collection_uri, principal, cal_id, store).await?;
+    let found = found.into_iter().map(|(_, id, object)| (id, object));
+    Ok((found.collect(), not_found))
 }
 
-/// [`get_objects_calendar_multiget`] with each object as `present` shows it (`None`: not found)
-pub async fn get_objects_calendar_multiget_presented<C: CalendarReadStore + ?Sized>(
+/// The requested objects as they are stored, with their href. The caller decides which of them
+/// may be shown, and how.
+#[allow(clippy::type_complexity)]
+pub async fn get_stored_objects<C: CalendarReadStore + ?Sized>(
     request: &CalendarMultigetRequest,
     collection_uri: &Uri,
     principal: &str,
     cal_id: &str,
     store: &C,
-    present: impl Fn(&str, CalendarObject) -> Option<CalendarObject>,
-) -> Result<(Vec<(String, CalendarObject)>, Vec<Uri>), Error> {
+) -> Result<(Vec<(Uri, String, CalendarObject)>, Vec<Uri>), Error> {
     let mut result = vec![];
     let mut not_found = vec![];
 
@@ -61,10 +57,7 @@ pub async fn get_objects_calendar_multiget_presented<C: CalendarReadStore + ?Siz
             continue;
         };
         match store.get_object(principal, cal_id, object_id, false).await {
-            Ok(object) => match present(object_id, object) {
-                Some(object) => result.push((object_id.to_owned(), object)),
-                None => not_found.push(href.clone()),
-            },
+            Ok(object) => result.push((href.clone(), object_id.to_owned(), object)),
             Err(rustical_store::Error::NotFound) => not_found.push(href.clone()),
             Err(err) => return Err(err.into()),
         }

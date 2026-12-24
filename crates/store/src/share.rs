@@ -7,7 +7,7 @@ use crate::Error;
 use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use headers::{ETag, IfMatch, IfNoneMatch};
-use rustical_ical::visibility::Policy;
+use rustical_ical::visibility::{Creator, Policy};
 use rustical_ical::{AddressObject, CalendarObject};
 use serde::Serialize;
 use std::str::FromStr;
@@ -153,13 +153,13 @@ impl ShareViewUpdate {
     }
 }
 
-/// What belongs to one sharee and not to the shared calendar object. The sharee is the home the
-/// calendar is shared with: the members of a group have this data in common.
+/// What belongs to one viewer of a calendar and not to its object. The viewer is the owner or
+/// the home the calendar is shared with: the members of a group have this data in common.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonalData {
     pub object_id: String,
-    /// The sharee created the object and always sees it in full
-    pub author: bool,
+    /// Who created the object. Private objects of a sharee are visible to nobody else
+    pub creator: Creator,
     /// Its own alarms (see `rustical_ical::visibility::alarms_of`)
     pub alarms: Option<String>,
 }
@@ -269,13 +269,13 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
     /// [`Error::NotFound`] for no live calendar.
     async fn set_visibility(&self, owner: &str, cal_id: &str, policy: Policy) -> Result<(), Error>;
 
-    /// The personal data of `sharee` in `(owner, cal_id)`, for all objects or only `object_id`.
-    /// Objects without any are left out.
+    /// The personal data of `viewer` in `(owner, cal_id)`, for all objects or only `object_id`.
+    /// Left out are objects the owner created and `viewer` has no alarms for.
     async fn personal_data(
         &self,
         owner: &str,
         cal_id: &str,
-        sharee: &str,
+        viewer: &str,
         object_id: Option<&str>,
     ) -> Result<Vec<PersonalData>, Error>;
 

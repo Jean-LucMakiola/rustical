@@ -1,7 +1,7 @@
 use crate::calendar_store::ObjectColumns;
 use crate::{BEGIN_IMMEDIATE, ChangeOperation, SqliteAddressbookStore, SqliteCalendarStore};
 use async_trait::async_trait;
-use rustical_ical::visibility::{self, Classes, FULL, HIDDEN, Policy};
+use rustical_ical::visibility::{self, Classes, Creator, FULL, HIDDEN, Policy};
 use rustical_ical::{AddressObject, CalendarObject};
 use rustical_store::{
     Access, AddressbookShare, CalendarShare, CollectionOperation, CollectionOperationInfo,
@@ -9,6 +9,7 @@ use rustical_store::{
 };
 use sqlx::types::chrono::NaiveDateTime;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
+use std::collections::HashMap;
 use tokio::sync::mpsc::Sender;
 use tracing::{error_span, instrument, warn};
 
@@ -25,6 +26,14 @@ pub struct SqliteShareStore {
     db: SqlitePool,
     // Push notifications for changes made through shares
     sender: Sender<CollectionOperation>,
+}
+
+/// An object somebody created in a calendar shared with it
+pub struct AuthoredObject {
+    pub owner: String,
+    pub cal_id: String,
+    pub object_id: String,
+    pub public: bool,
 }
 
 impl SqliteShareStore {
@@ -410,9 +419,10 @@ impl ShareStore for SqliteShareStore {
             .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(crate::Error::from)?;
-        // The personal data ends with the share. As in `set_visibility`: a share created again
+        // The personal alarms end with the share. As in `set_visibility`: a share created again
         // has the same name, and its sharee may sync with a token from before
-        let changed = Self::personal_data_impl(&mut tx, owner, cal_id, sharee, None).await?;
+        let mut changed = Self::personal_data_impl(&mut tx, owner, cal_id, sharee, None).await?;
+        changed.retain(|data| data.alarms.is_some());
         let result = sqlx::query!(
             r#"DELETE FROM calendar_shares WHERE (owner, cal_id, sharee) = (?, ?, ?)"#,
             owner,
@@ -424,6 +434,13 @@ impl ShareStore for SqliteShareStore {
         .map_err(crate::Error::from)?;
         if result.rows_affected() == 0 {
             return Err(Error::NotFound);
+        }
+        // Private objects stay the sharee's: hidden from the owner, there again if it is shared
+        // again. All others are the owner's from now on
+        for object in Self::authored_objects(&mut tx, sharee, Some((owner, cal_id))).await? {
+            if object.public {
+                Self::forget_author(&mut tx, &object).await?;
+            }
         }
         for data in &changed {
             SqliteCalendarStore::log_object_operation(
@@ -928,11 +945,11 @@ impl ShareStore for SqliteShareStore {
         &self,
         owner: &str,
         cal_id: &str,
-        sharee: &str,
+        viewer: &str,
         object_id: Option<&str>,
     ) -> Result<Vec<PersonalData>, Error> {
         let mut conn = self.db.acquire().await.map_err(crate::Error::from)?;
-        Self::personal_data_impl(&mut conn, owner, cal_id, sharee, object_id).await
+        Self::personal_data_impl(&mut conn, owner, cal_id, viewer, object_id).await
     }
 
     #[instrument(skip(object))]
@@ -993,7 +1010,10 @@ impl ShareStore for SqliteShareStore {
             Self::personal_data_impl(&mut tx, owner, cal_id, sharee, Some(object_id)).await?;
         let personal = personal.first();
         // Who creates an object always sees it, also as CLASS:PRIVATE
-        let author = row.is_none() || personal.is_some_and(|data| data.author);
+        let creator = match &row {
+            None => Creator::Viewer,
+            Some(_) => personal.map_or(Creator::Owner, |data| data.creator),
+        };
 
         let stored = match row {
             // What the owner moved to the trash bin is never overwritten nor revived
@@ -1002,7 +1022,7 @@ impl ShareStore for SqliteShareStore {
             }
             Some(row) => {
                 let stored = CalendarObject::from_ics(row.ics)?;
-                if visibility::personal_level(&stored, policy, author) < FULL {
+                if visibility::personal_level(&stored, policy, creator) < FULL {
                     return Err(CopyRule::Level.into());
                 }
                 let seen = if row.deleted {
@@ -1012,7 +1032,7 @@ impl ShareStore for SqliteShareStore {
                     visibility::personal_view(
                         &stored,
                         policy,
-                        author,
+                        creator,
                         personal.and_then(|data| data.alarms.as_deref()),
                     )
                 };
@@ -1021,7 +1041,7 @@ impl ShareStore for SqliteShareStore {
                     return Err(CopyRule::UidChanged.into());
                 }
                 // It would hide the object from the others, also from who created it, or show it
-                if !author
+                if creator != Creator::Viewer
                     && !Classes::of(object.get_ics()).same_class(Classes::of(stored.get_ics()))
                 {
                     return Err(CopyRule::Class.into());
@@ -1104,21 +1124,34 @@ impl ShareStore for SqliteShareStore {
             Ok(_) => {}
         }
         sqlx::query!(
-            r#"INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, "uid", author, alarms)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+            r#"INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, "uid", alarms)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE
-                SET "uid" = excluded."uid", author = excluded.author, alarms = excluded.alarms, trashed_at = NULL"#,
+                SET "uid" = excluded."uid", alarms = excluded.alarms, trashed_at = NULL"#,
             owner,
             cal_id,
             object_id,
             sharee,
             uid,
-            author,
             alarms
         )
         .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
+        if stored.is_none() {
+            sqlx::query!(
+                r#"INSERT INTO calendar_object_authors (owner, cal_id, object_id, "uid", author)
+                    VALUES (?, ?, ?, ?, ?)"#,
+                owner,
+                cal_id,
+                object_id,
+                uid,
+                sharee
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+        }
         let sync_token = SqliteCalendarStore::log_object_operation(
             &mut tx,
             owner,
@@ -1130,7 +1163,7 @@ impl ShareStore for SqliteShareStore {
         tx.commit().await.map_err(crate::Error::from)?;
         self.notify(topic, sync_token);
 
-        let seen = visibility::personal_view(&merged, policy, author, alarms.as_deref());
+        let seen = visibility::personal_view(&merged, policy, creator, alarms.as_deref());
         Ok(seen
             .filter(|seen| seen.get_ics() == object.get_ics())
             .map(|seen| seen.get_etag()))
@@ -1168,8 +1201,8 @@ impl ShareStore for SqliteShareStore {
         let personal =
             Self::personal_data_impl(&mut tx, owner, cal_id, sharee, Some(object_id)).await?;
         let personal = personal.first();
-        let author = personal.is_some_and(|data| data.author);
-        match visibility::personal_level(&stored, policy, author) {
+        let creator = personal.map_or(Creator::Owner, |data| data.creator);
+        match visibility::personal_level(&stored, policy, creator) {
             HIDDEN => return Err(Error::NotFound),
             FULL => {}
             _ => return Err(CopyRule::Level.into()),
@@ -1177,7 +1210,7 @@ impl ShareStore for SqliteShareStore {
         let seen = visibility::personal_view(
             &stored,
             policy,
-            author,
+            creator,
             personal.and_then(|data| data.alarms.as_deref()),
         );
         preconditions.check(seen.as_ref().map(CalendarObject::get_etag).as_deref())?;
@@ -1209,8 +1242,7 @@ impl ShareStore for SqliteShareStore {
                 SELECT principal, cal_id, id, ?, "uid", deleted_at FROM calendarobjects
                     WHERE (principal, cal_id, id) = (?, ?, ?)
                 ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE
-                SET author = author AND "uid" = excluded."uid",
-                    alarms = CASE WHEN "uid" = excluded."uid" THEN alarms END,
+                SET alarms = CASE WHEN "uid" = excluded."uid" THEN alarms END,
                     "uid" = excluded."uid",
                     trashed_at = excluded.trashed_at"#,
             sharee,
@@ -1511,27 +1543,101 @@ impl SqliteShareStore {
         conn: &mut SqliteConnection,
         owner: &str,
         cal_id: &str,
-        sharee: &str,
+        viewer: &str,
         object_id: Option<&str>,
     ) -> Result<Vec<PersonalData>, Error> {
         // Only for the object the data was stored for: its name may be used by another one now
-        Ok(sqlx::query_as!(
-            PersonalData,
-            r#"SELECT p.object_id, p.author AS "author: bool", p.alarms
+        let rows = sqlx::query!(
+            r#"SELECT o.id AS "object_id!", a.author AS "author?: String", NULL AS "alarms?: String"
+                FROM calendar_object_authors AS a
+                JOIN calendarobjects AS o
+                    ON (o.principal, o.cal_id, o.id, o.uid) = (a.owner, a.cal_id, a.object_id, a.uid)
+                WHERE (a.owner, a.cal_id) = (?1, ?2) AND (?4 IS NULL OR a.object_id = ?4)
+            UNION ALL
+            SELECT o.id, NULL, p.alarms
                 FROM calendar_object_sharees AS p
                 JOIN calendarobjects AS o
                     ON (o.principal, o.cal_id, o.id, o.uid) = (p.owner, p.cal_id, p.object_id, p.uid)
                 WHERE (p.owner, p.cal_id, p.sharee) = (?1, ?2, ?3)
                     AND (?4 IS NULL OR p.object_id = ?4)
-                    AND (p.author OR p.alarms IS NOT NULL)"#,
+                    AND p.alarms IS NOT NULL"#,
             owner,
             cal_id,
-            sharee,
+            viewer,
             object_id
         )
         .fetch_all(&mut *conn)
         .await
-        .map_err(crate::Error::from)?)
+        .map_err(crate::Error::from)?;
+        let mut objects: HashMap<String, PersonalData> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let data = objects
+                .entry(row.object_id)
+                .or_insert_with_key(|object_id| PersonalData {
+                    object_id: object_id.clone(),
+                    creator: Creator::Owner,
+                    alarms: None,
+                });
+            if let Some(author) = row.author {
+                data.creator = if author == viewer {
+                    Creator::Viewer
+                } else {
+                    Creator::Other
+                };
+            }
+            if row.alarms.is_some() {
+                data.alarms = row.alarms;
+            }
+        }
+        Ok(objects.into_values().collect())
+    }
+
+    /// What `author` created through shares, also in trash bins, in all calendars or only one
+    /// (owner, id)
+    pub(crate) async fn authored_objects(
+        conn: &mut SqliteConnection,
+        author: &str,
+        calendar: Option<(&str, &str)>,
+    ) -> Result<Vec<AuthoredObject>, Error> {
+        let (owner, cal_id) = calendar.unzip();
+        let rows = sqlx::query!(
+            r#"SELECT o.principal, o.cal_id, o.id, o.ics FROM calendar_object_authors AS a
+                JOIN calendarobjects AS o
+                    ON (o.principal, o.cal_id, o.id, o.uid) = (a.owner, a.cal_id, a.object_id, a.uid)
+                WHERE a.author = ?1 AND (?2 IS NULL OR (a.owner, a.cal_id) = (?2, ?3))"#,
+            author,
+            owner,
+            cal_id
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| AuthoredObject {
+                public: Classes::of(&row.ics).is_public(),
+                owner: row.principal,
+                cal_id: row.cal_id,
+                object_id: row.id,
+            })
+            .collect())
+    }
+
+    /// Makes an object of a sharee one of the owner
+    async fn forget_author(
+        conn: &mut SqliteConnection,
+        object: &AuthoredObject,
+    ) -> Result<(), Error> {
+        sqlx::query!(
+            r#"DELETE FROM calendar_object_authors WHERE (owner, cal_id, object_id) = (?, ?, ?)"#,
+            object.owner,
+            object.cal_id,
+            object.object_id
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        Ok(())
     }
 
     async fn get_visibility_impl(

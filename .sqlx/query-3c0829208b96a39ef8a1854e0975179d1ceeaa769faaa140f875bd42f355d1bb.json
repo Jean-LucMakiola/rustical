@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM calendar_object_authors WHERE author = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3c0829208b96a39ef8a1854e0975179d1ceeaa769faaa140f875bd42f355d1bb"
+}

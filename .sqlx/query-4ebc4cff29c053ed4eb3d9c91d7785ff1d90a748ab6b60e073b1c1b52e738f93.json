@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM calendar_object_authors\n                WHERE (owner, cal_id, object_id) = (?, ?, ?) AND \"uid\" != ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "4ebc4cff29c053ed4eb3d9c91d7785ff1d90a748ab6b60e073b1c1b52e738f93"
+}

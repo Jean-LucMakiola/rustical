@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO calendar_object_authors (owner, cal_id, object_id, \"uid\", author)\n                    VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d7dfb201a82319648f3cef4a380119b032c531604af60accf8b301dcee54bcb6"
+}

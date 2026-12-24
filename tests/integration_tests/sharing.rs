@@ -798,6 +798,44 @@ async fn test_writes_through_a_share() {
     .await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
 
+    // Not even the owner sees it, however it asks
+    let query = r#"<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>"#;
+    let multiget = format!(
+        r#"<C:calendar-multiget xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:"><D:prop><C:calendar-data/></D:prop><D:href>{OWN_CAL}/own.ics</D:href></C:calendar-multiget>"#
+    );
+    let sync = sync_collection("");
+    for (method, body) in [
+        ("GET", ""),
+        ("PROPFIND", ""),
+        ("REPORT", query),
+        ("REPORT", &multiget),
+        ("REPORT", &sync),
+    ] {
+        let answer = call(&app, method, OWN_CAL, Some(USER), &[("Depth", "1")], body).await;
+        assert!(answer.status.is_success(), "{method} {body}");
+        assert!(!answer.body.contains("Surprise"), "{}", answer.body);
+        // At most as not found
+        let shown = answer.body.contains("own.ics") && !answer.body.contains("404 Not Found");
+        assert!(!shown, "{}", answer.body);
+    }
+    let own_at_owner = format!("{OWN_CAL}/own.ics");
+    for (method, body, status) in [
+        ("GET", "", StatusCode::NOT_FOUND),
+        ("PROPFIND", "", StatusCode::NOT_FOUND),
+        ("DELETE", "", StatusCode::NOT_FOUND),
+        ("PUT", confidential.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let answer = call(&app, method, &own_at_owner, Some(USER), &[], body).await;
+        assert_eq!(answer.status, status, "{method}");
+        assert!(!answer.body.contains("Surprise"), "{}", answer.body);
+    }
+    assert!(
+        ok(&app, "GET", &own, ERIN, "")
+            .await
+            .body
+            .contains("Surprise")
+    );
+
     // A sharee cannot hide an object of the owner; when the owner does, it is gone for the sharee
     let start = call(
         &app,

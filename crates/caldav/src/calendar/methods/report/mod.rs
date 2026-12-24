@@ -10,7 +10,7 @@ use axum::{
     extract::{MatchedPath, OriginalUri, Path, State},
     response::IntoResponse,
 };
-use calendar_multiget::{CalendarMultigetRequest, get_objects_calendar_multiget_presented};
+use calendar_multiget::{CalendarMultigetRequest, get_stored_objects};
 use calendar_query::{CalendarQueryRequest, get_objects_calendar_query};
 use http::{StatusCode, Uri};
 use rustical_dav::{
@@ -137,8 +137,8 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
 
     Ok(match &request {
         ReportRequest::CalendarQuery(cal_query) => {
-            let views = Views::load(share_store, resolved).await?;
-            let objects = get_objects_calendar_query(cal_query, &views, cal_store).await?;
+            let (views, objects) =
+                get_objects_calendar_query(cal_query, resolved, cal_store, share_store).await?;
             objects_response(
                 objects,
                 vec![],
@@ -153,16 +153,22 @@ pub async fn route_report_calendar<C: CalendarStore, DP: DavPushStore>(
             )?
         }
         ReportRequest::CalendarMultiget(cal_multiget) => {
-            let views = Views::load(share_store, resolved).await?;
-            let (objects, not_found) = get_objects_calendar_multiget_presented(
+            let (stored, mut not_found) = get_stored_objects(
                 cal_multiget,
                 &uri,
                 resolved.owner(),
                 resolved.id(),
                 cal_store,
-                |object_id, object| views.present(object_id, object),
             )
             .await?;
+            let views = Views::load(share_store, resolved).await?;
+            let mut objects = Vec::with_capacity(stored.len());
+            for (href, object_id, object) in stored {
+                match views.present(&object_id, object) {
+                    Some(object) => objects.push((object_id, object)),
+                    None => not_found.push(href),
+                }
+            }
             objects_response(
                 objects,
                 not_found,

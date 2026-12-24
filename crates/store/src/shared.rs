@@ -1,15 +1,15 @@
 //! The one place that decides what objects of a [`Resolved`] collection look like.
 //!
 //! It also decides how they are written. For [`ResolvedKind::Own`] everything passes through
-//! to the stores unchanged;
-//! for [`ResolvedKind::Copy`] reads return only the sharee's views (hidden objects left out) and
+//! to the stores unchanged, except that private objects of sharees are left out of reads (the
+//! store refuses writes to them); for [`ResolvedKind::Copy`] reads return only the sharee's views (hidden objects left out) and
 //! writes go through the conditional primitives of [`ShareStore`].
 #![allow(clippy::missing_errors_doc)]
 use crate::access::{Need, Resolved, ResolvedKind};
 use crate::calendar_store::CalendarQuery;
 use crate::{AddressbookStore, CalendarStore, Error, PersonalData, Preconditions, ShareStore};
 pub use headers::{ETag, IfMatch, IfNoneMatch};
-use rustical_ical::visibility::{self, FULL};
+use rustical_ical::visibility::{self, Creator};
 pub use rustical_ical::{AddressObject, CalendarObject};
 use std::collections::HashMap;
 
@@ -17,8 +17,11 @@ pub use rustical_ical::visibility::{
     BUSY, FULL as FULL_LEVEL, HIDDEN, Policy, TITLE, TITLE_LOCATION, level_of, view,
 };
 
-/// A [`Resolved`] calendar with what its objects look like there: for a share with the personal
-/// data of the sharee (its own alarms, the objects it created)
+/// A [`Resolved`] calendar with what its objects look like there: with who created them and, for
+/// a share, the sharee's own alarms.
+///
+/// To be loaded after the objects it is applied to: an object that is created in between, with
+/// its author unknown here, would be shown to the owner although it is private.
 #[derive(Debug, Clone)]
 pub struct Views {
     resolved: Resolved,
@@ -45,14 +48,13 @@ impl Views {
         resolved: &Resolved,
         object_id: Option<&str>,
     ) -> Result<Self, Error> {
-        let personal = match resolved.kind() {
-            ResolvedKind::Own => vec![],
-            ResolvedKind::Copy { .. } => {
-                shares
-                    .personal_data(resolved.owner(), resolved.id(), resolved.home(), object_id)
-                    .await?
-            }
+        let viewer = match resolved.kind() {
+            ResolvedKind::Own => resolved.owner(),
+            ResolvedKind::Copy { .. } => resolved.home(),
         };
+        let personal = shares
+            .personal_data(resolved.owner(), resolved.id(), viewer, object_id)
+            .await?;
         Ok(Self {
             resolved: resolved.clone(),
             personal: personal
@@ -67,14 +69,19 @@ impl Views {
         &self.resolved
     }
 
-    /// The level the object has here: [`FULL`] in an own collection
+    fn creator(&self, object_id: &str) -> Creator {
+        self.personal
+            .get(object_id)
+            .map_or(Creator::Owner, |data| data.creator)
+    }
+
+    /// The level the object has here
     #[must_use]
     pub fn level(&self, object_id: &str, object: &CalendarObject) -> u8 {
         match self.resolved.kind() {
-            ResolvedKind::Own => FULL,
+            ResolvedKind::Own => visibility::owner_level(object, self.creator(object_id)),
             ResolvedKind::Copy { policy, .. } => {
-                let author = self.personal.get(object_id).is_some_and(|data| data.author);
-                visibility::personal_level(object, *policy, author)
+                visibility::personal_level(object, *policy, self.creator(object_id))
             }
         }
     }
@@ -83,16 +90,15 @@ impl Views {
     #[must_use]
     pub fn present(&self, object_id: &str, object: CalendarObject) -> Option<CalendarObject> {
         match self.resolved.kind() {
-            ResolvedKind::Own => Some(object),
-            ResolvedKind::Copy { policy, .. } => {
-                let personal = self.personal.get(object_id);
-                visibility::personal_view(
-                    &object,
-                    *policy,
-                    personal.is_some_and(|data| data.author),
-                    personal.and_then(|data| data.alarms.as_deref()),
-                )
-            }
+            ResolvedKind::Own => (self.level(object_id, &object) > HIDDEN).then_some(object),
+            ResolvedKind::Copy { policy, .. } => visibility::personal_view(
+                &object,
+                *policy,
+                self.creator(object_id),
+                self.personal
+                    .get(object_id)
+                    .and_then(|data| data.alarms.as_deref()),
+            ),
         }
     }
 
@@ -122,26 +128,30 @@ impl Views {
 /// The live objects of a calendar
 pub async fn objects(
     store: &dyn CalendarStore,
-    views: &Views,
-) -> Result<Vec<(String, CalendarObject)>, Error> {
-    let resolved = &views.resolved;
+    shares: &dyn ShareStore,
+    resolved: &Resolved,
+) -> Result<(Views, Vec<(String, CalendarObject)>), Error> {
     let objects = store.get_objects(resolved.owner(), resolved.id()).await?;
-    Ok(views.present_all(objects))
+    let views = Views::load(shares, resolved).await?;
+    let objects = views.present_all(objects);
+    Ok((views, objects))
 }
 
 /// One object of a calendar; through a share never one of the trash bin
 pub async fn object(
     store: &dyn CalendarStore,
-    views: &Views,
+    shares: &dyn ShareStore,
+    resolved: &Resolved,
     object_id: &str,
     show_deleted: bool,
-) -> Result<CalendarObject, Error> {
-    let resolved = &views.resolved;
+) -> Result<(Views, CalendarObject), Error> {
     let show_deleted = show_deleted && resolved.is_own();
     let object = store
         .get_object(resolved.owner(), resolved.id(), object_id, show_deleted)
         .await?;
-    views.present(object_id, object).ok_or(Error::NotFound)
+    let views = Views::load_one(shares, resolved, object_id).await?;
+    let object = views.present(object_id, object).ok_or(Error::NotFound)?;
+    Ok((views, object))
 }
 
 /// Changes since `synctoken`: objects that are hidden now count as removed.
@@ -173,14 +183,16 @@ pub async fn sync_changes(
 /// views), never on the stored objects, or a filter would tell hidden content.
 pub async fn query(
     store: &dyn CalendarStore,
-    views: &Views,
+    shares: &dyn ShareStore,
+    resolved: &Resolved,
     query: CalendarQuery,
-) -> Result<Vec<(String, CalendarObject)>, Error> {
-    let resolved = &views.resolved;
+) -> Result<(Views, Vec<(String, CalendarObject)>), Error> {
     let objects = store
         .calendar_query(resolved.owner(), resolved.id(), query)
         .await?;
-    Ok(views.present_all(objects))
+    let views = Views::load(shares, resolved).await?;
+    let objects = views.present_all(objects);
+    Ok((views, objects))
 }
 
 /// Writes an object.

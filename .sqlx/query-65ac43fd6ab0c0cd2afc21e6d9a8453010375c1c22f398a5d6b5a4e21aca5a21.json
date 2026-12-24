@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.ics FROM calendarobjects AS o\n                JOIN calendar_object_authors AS a\n                    ON (a.owner, a.cal_id, a.object_id, a.uid) = (o.principal, o.cal_id, o.id, o.uid)\n                WHERE (o.principal, o.cal_id, o.id) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "ics",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "ics"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "65ac43fd6ab0c0cd2afc21e6d9a8453010375c1c22f398a5d6b5a4e21aca5a21"
+}

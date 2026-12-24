@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.id AS \"object_id!\", a.author AS \"author?: String\", NULL AS \"alarms?: String\"\n                FROM calendar_object_authors AS a\n                JOIN calendarobjects AS o\n                    ON (o.principal, o.cal_id, o.id, o.uid) = (a.owner, a.cal_id, a.object_id, a.uid)\n                WHERE (a.owner, a.cal_id) = (?1, ?2) AND (?4 IS NULL OR a.object_id = ?4)\n            UNION ALL\n            SELECT o.id, NULL, p.alarms\n                FROM calendar_object_sharees AS p\n                JOIN calendarobjects AS o\n                    ON (o.principal, o.cal_id, o.id, o.uid) = (p.owner, p.cal_id, p.object_id, p.uid)\n                WHERE (p.owner, p.cal_id, p.sharee) = (?1, ?2, ?3)\n                    AND (?4 IS NULL OR p.object_id = ?4)\n                    AND p.alarms IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "object_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "author?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_object_authors",
+            "name": "author"
+          }
+        }
+      },
+      {
+        "name": "alarms?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "a87d1865a78f2c20efef69526dfea7e9905d08867cd91c8071abf670edf1ab41"
+}
