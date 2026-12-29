@@ -10,7 +10,7 @@ use principal::PrincipalResourceService;
 use rustical_dav::resource::{PrincipalUri, ResourceService};
 use rustical_dav::resources::RootResourceService;
 use rustical_dav::rfc_3986_percent_encode;
-use rustical_dav_push::DavPushStore;
+use rustical_dav_push::{AllowedPushServers, DavPushStore};
 use rustical_store::auth::middleware::AuthenticationLayer;
 use rustical_store::{
     AddressbookStore, ShareStore,
@@ -48,6 +48,7 @@ pub fn carddav_router<AP: AuthenticationProvider, A: AddressbookStore, DP: DavPu
     store: Arc<A>,
     share_store: Arc<dyn ShareStore>,
     dav_push_store: Arc<DP>,
+    allowed_push_servers: AllowedPushServers,
 ) -> Router {
     let principal_service =
         PrincipalResourceService::new(store, share_store, auth_provider.clone(), dav_push_store);
@@ -57,6 +58,7 @@ pub fn carddav_router<AP: AuthenticationProvider, A: AddressbookStore, DP: DavPu
             RootResourceService::<_, Principal, CardDavPrincipalUri>::new(principal_service)
                 .axum_router()
                 .layer(AuthenticationLayer::new(auth_provider))
+                .layer(Extension(allowed_push_servers))
                 .layer(Extension(CardDavPrincipalUri(prefix))),
         )
         .route(

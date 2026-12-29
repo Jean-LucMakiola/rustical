@@ -3,12 +3,20 @@ use axum::{body::Body, response::Response};
 use rstest::rstest;
 use rustical::{app::make_app, config::NextcloudLoginConfig};
 use rustical_caldav::CalDavConfig;
+use rustical_dav_push::AllowedPushServers;
 use rustical_frontend::FrontendConfig;
 use rustical_store_sqlite::tests::{TestStoreContext, test_store_context};
 use std::sync::Arc;
 use tower::ServiceExt;
 
 pub fn get_app(context: TestStoreContext) -> axum::Router {
+    get_app_with_push_servers(context, AllowedPushServers::default())
+}
+
+pub fn get_app_with_push_servers(
+    context: TestStoreContext,
+    allowed_push_servers: AllowedPushServers,
+) -> axum::Router {
     let TestStoreContext {
         addr_store,
         cal_store,
@@ -22,6 +30,7 @@ pub fn get_app(context: TestStoreContext) -> axum::Router {
         Arc::new(addr_store),
         Arc::new(cal_store),
         Arc::new(dav_push_store),
+        allowed_push_servers,
         Arc::new(principal_store),
         Arc::new(share_store),
         FrontendConfig {
@@ -72,5 +81,6 @@ mod access;
 mod caldav;
 mod carddav;
 mod push;
+mod push_registration;
 mod sharing;
 mod visibility;

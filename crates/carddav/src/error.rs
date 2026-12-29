@@ -23,6 +23,9 @@ pub enum Error {
 
     #[error(transparent)]
     XmlDecodeError(#[from] rustical_xml::XmlError),
+
+    #[error(transparent)]
+    PushPreconditionFailed(#[from] rustical_dav_push::PushPrecondition),
 }
 
 impl Error {
@@ -35,6 +38,7 @@ impl Error {
             Self::XmlDecodeError(_) => StatusCode::BAD_REQUEST,
             Self::ChronoParseError(_) | Self::NotImplemented => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::PushPreconditionFailed(_) => StatusCode::FORBIDDEN,
         }
     }
 }
@@ -43,6 +47,9 @@ impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         if let Self::DavError(err @ rustical_dav::Error::InvalidSyncToken) = self {
             return err.into_response();
+        }
+        if let Self::PushPreconditionFailed(precondition) = self {
+            return precondition.into_response();
         }
         (self.status_code(), self.to_string()).into_response()
     }

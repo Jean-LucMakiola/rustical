@@ -1,15 +1,23 @@
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::missing_errors_doc)]
+mod allowed_push_servers;
 mod extension;
+mod precondition;
 mod prop;
 pub mod register;
+pub use allowed_push_servers::AllowedPushServers;
 use chrono::Utc;
 pub use extension::*;
+pub use precondition::PushPrecondition;
 pub use prop::*;
 use reqwest::Url;
 use rustical_store::{CollectionOperation, CollectionOperationInfo};
 use rustical_xml::{XmlRootTag, XmlSerialize, XmlSerializeRoot};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::sync::mpsc::Receiver;
 use tracing::{error, info, warn};
 use web_push::{
@@ -74,7 +82,9 @@ impl DavPushError {
 
 #[derive(Debug)]
 pub struct DavPushService<DP: SubscriptionStore> {
-    allowed_push_servers: Option<Vec<String>>,
+    allowed_push_servers: AllowedPushServers,
+    /// IDs of the skipped subscriptions that are already in the log
+    logged_skips: Mutex<HashSet<String>>,
     dav_push_store: Arc<DP>,
     client: reqwest::Client,
     vapid_key: VapidKeypair,
@@ -82,7 +92,7 @@ pub struct DavPushService<DP: SubscriptionStore> {
 
 impl<DP: SubscriptionStore> DavPushService<DP> {
     pub fn new(
-        allowed_push_servers: Option<Vec<String>>,
+        allowed_push_servers: impl Into<AllowedPushServers>,
         dav_push_store: Arc<DP>,
         vapid_key: VapidKeypair,
     ) -> Result<Self, reqwest::Error> {
@@ -92,7 +102,8 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
             .read_timeout(Duration::from_secs(10))
             .build()?;
         Ok(Self {
-            allowed_push_servers,
+            allowed_push_servers: allowed_push_servers.into(),
+            logged_skips: Mutex::default(),
             dav_push_store,
             client,
             vapid_key,
@@ -165,9 +176,9 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
                 continue;
             };
 
-            if let Some(allowed_push_servers) = &self.allowed_push_servers
-                && !allowed_push_servers.contains(&url.origin().unicode_serialization())
-            {
+            // Registration already checks this, but the subscription might be older than the setting
+            if !self.allowed_push_servers.allows(&url) {
+                self.log_skip(&subscription, &url);
                 continue;
             }
 
@@ -201,6 +212,24 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
         let client = web_push::ReqwestWebPushClient::from_client(self.client.clone());
         client.send(message).await?;
         Ok(())
+    }
+
+    /// Logs once per subscription that its push server is not allowed.
+    /// Only mentions the origin since the full URL lets anyone send messages to the client.
+    fn log_skip(&self, subscription: &Subscription, url: &Url) {
+        let is_new = self
+            .logged_skips
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(subscription.id.clone());
+        if is_new {
+            warn!(
+                "Not sending to subscription {} on topic {} because its push server {} is not in allowed_push_servers",
+                subscription.id,
+                subscription.topic,
+                url.origin().unicode_serialization()
+            );
+        }
     }
 
     // Try to delete a subscription ignoring any errors

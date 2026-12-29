@@ -1,5 +1,6 @@
 use crate::Error;
 use crate::calendar::CalendarResourceService;
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
@@ -9,8 +10,8 @@ use rustical_dav::privileges::UserPrivilege;
 use rustical_dav::resource::Resource;
 use rustical_dav_push::register::PushRegister;
 use rustical_dav_push::{
-    DEFAULT_SUBSCRIPTION_LIFETIME, DavPushStore, Subscription, format_http_date,
-    parse_requested_expiration, subscription_expiration,
+    AllowedPushServers, DEFAULT_SUBSCRIPTION_LIFETIME, DavPushStore, Subscription,
+    format_http_date, parse_requested_expiration, subscription_expiration,
 };
 use rustical_store::CalendarStore;
 use rustical_store::access::{self, Need};
@@ -18,12 +19,13 @@ use rustical_store::auth::Principal;
 use rustical_xml::XmlDocument;
 use tracing::instrument;
 
-#[instrument(skip(resource_service, body))]
+#[instrument(skip(resource_service, allowed_push_servers, body))]
 pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
     Path((principal, cal_id)): Path<(String, String)>,
     user: Principal,
     host: Option<TypedHeader<Host>>,
     State(resource_service): State<CalendarResourceService<C, DP>>,
+    Extension(allowed_push_servers): Extension<AllowedPushServers>,
     body: String,
 ) -> Result<Response, Error> {
     access::check_home(&user, &principal)?;
@@ -40,6 +42,8 @@ pub async fn route_post<C: CalendarStore, DP: DavPushStore>(
     }
 
     let request = PushRegister::parse_str(&body)?;
+    allowed_push_servers
+        .check_registration(&request.subscription.web_push_subscription.push_resource)?;
     let sub_id = uuid::Uuid::new_v4().to_string();
 
     let now = chrono::Utc::now();

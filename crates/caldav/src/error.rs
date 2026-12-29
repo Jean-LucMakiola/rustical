@@ -75,6 +75,9 @@ pub enum Error {
 
     #[error(transparent)]
     PreconditionFailed(Precondition),
+
+    #[error(transparent)]
+    PushPreconditionFailed(#[from] rustical_dav_push::PushPrecondition),
 }
 
 impl Error {
@@ -93,12 +96,16 @@ impl Error {
             // Forbidden (or Conflict):
             // https://datatracker.ietf.org/doc/html/rfc4791#section-1.3
             Self::PreconditionFailed(err) => err.status_code(),
+            Self::PushPreconditionFailed(_) => StatusCode::FORBIDDEN,
         }
     }
 }
 
 impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
+        if let Self::PushPreconditionFailed(precondition) = self {
+            return precondition.into_response();
+        }
         if let Self::PreconditionFailed(precondition) = self {
             return precondition.into_response();
         }

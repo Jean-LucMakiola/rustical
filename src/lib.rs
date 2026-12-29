@@ -7,7 +7,7 @@ use axum::extract::Request;
 use clap::{Parser, Subcommand};
 use config::{DataStoreConfig, SqliteDataStoreConfig};
 use provided_listeners::ProvidedListeners;
-use rustical_dav_push::{DavPushService, DavPushStore, VapidStore};
+use rustical_dav_push::{AllowedPushServers, DavPushService, DavPushStore, VapidStore};
 use rustical_store::auth::AuthenticationProvider;
 use rustical_store::{
     AddressbookStore, CalendarStore, CollectionOperation, PrefixedCalendarStore, ShareStore,
@@ -133,10 +133,11 @@ pub async fn cmd_serve(
     let (addr_store, cal_store, dav_push_store, principal_store, share_store, update_recv) =
         get_data_stores(!args.no_migrations, &config.data_store).await?;
 
+    let allowed_push_servers = AllowedPushServers::from(config.dav_push.allowed_push_servers);
     if config.dav_push.enabled {
         let vapid_key = dav_push_store.get_vapid_keypair().await?;
         let dav_push_service = DavPushService::new(
-            config.dav_push.allowed_push_servers,
+            allowed_push_servers.clone(),
             dav_push_store.clone(),
             vapid_key.clone(),
         )?;
@@ -157,6 +158,7 @@ pub async fn cmd_serve(
         addr_store.clone(),
         cal_store.clone(),
         dav_push_store.clone(),
+        allowed_push_servers,
         principal_store.clone(),
         share_store,
         config.frontend.clone(),

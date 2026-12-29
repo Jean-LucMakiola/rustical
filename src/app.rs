@@ -11,7 +11,7 @@ use http::header::CONNECTION;
 use http::{HeaderValue, StatusCode};
 use rustical_caldav::{CalDavConfig, caldav_router};
 use rustical_carddav::carddav_router;
-use rustical_dav_push::DavPushStore;
+use rustical_dav_push::{AllowedPushServers, DavPushStore};
 use rustical_frontend::nextcloud_login::nextcloud_login_router;
 use rustical_frontend::{FrontendConfig, frontend_router};
 use rustical_oidc::OidcConfig;
@@ -43,6 +43,7 @@ pub fn make_app<
     addr_store: Arc<AS>,
     cal_store: Arc<CS>,
     dav_push_store: Arc<DP>,
+    allowed_push_servers: AllowedPushServers,
     auth_provider: Arc<impl AuthenticationProvider>,
     share_store: Arc<dyn ShareStore>,
     frontend_config: FrontendConfig,
@@ -68,6 +69,7 @@ pub fn make_app<
             combined_cal_store.clone(),
             share_store.clone(),
             dav_push_store.clone(),
+            allowed_push_servers.clone(),
             false,
             caldav_config.clone(),
         ))
@@ -77,6 +79,7 @@ pub fn make_app<
             combined_cal_store.clone(),
             share_store.clone(),
             dav_push_store.clone(),
+            allowed_push_servers.clone(),
             true,
             caldav_config,
         ))
@@ -105,6 +108,7 @@ pub fn make_app<
             addr_store.clone(),
             share_store.clone(),
             dav_push_store.clone(),
+            allowed_push_servers,
         ));
 
     // GNOME Accounts needs to discover a WebDAV Files endpoint to complete the setup

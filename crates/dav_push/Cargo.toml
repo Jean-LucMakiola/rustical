@@ -31,3 +31,4 @@ base64ct.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+tracing-subscriber = { version = "0.3", features = ["fmt"] }

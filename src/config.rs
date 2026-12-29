@@ -213,9 +213,15 @@ const fn default_true() -> bool {
 pub struct DavPushConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Push servers that `RustiCal` may contact, accepts any by default.
+    ///
+    /// Specify as URL origins, e.g. `["https://ntfy.example.com", "https://fcm.googleapis.com"]`:
+    /// scheme and host without a trailing slash, the port only if it isn't the default one.
+    ///
+    /// When a client tries to register a subscription for any other push server `RustiCal` refuses
+    /// with `403 Forbidden` and the precondition `push-not-available`, so the client knows that it
+    /// has to rely on its regular sync. Existing subscriptions for such a server are skipped.
     #[serde(default)]
-    // Allowed Push servers, accepts any by default
-    // Specify as URL origins
     pub allowed_push_servers: Option<Vec<String>>,
 }
 
