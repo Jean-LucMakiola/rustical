@@ -78,7 +78,10 @@ async fn server(
 }
 
 /// Sends one push message, returns the remaining subscriptions and the log
-async fn send(origin: &str, allowed_push_servers: Option<Vec<String>>) -> (Vec<String>, String) {
+pub(super) async fn send(
+    origin: &str,
+    allowed_push_servers: Option<Vec<String>>,
+) -> (Vec<String>, String) {
     let store = Arc::new(TestStore {
         push_resource: format!("{origin}/secret"),
         ids: Mutex::new(vec!["sub".to_owned()]),
@@ -132,7 +135,7 @@ async fn test_redirect_is_not_followed() {
             assert!(log.contains("ERROR"), "{log}");
             assert!(
                 log.contains(&format!(
-                    "Push server 127.0.0.1 answered with status {}, redirects are not followed",
+                    "push server 127.0.0.1, keeping the subscription: Web Push error: push server answered with status {}, redirects are not followed",
                     status.as_u16()
                 )),
                 "{log}"
@@ -154,7 +157,7 @@ async fn test_redirect_with_json_body() {
 
     assert_eq!(*target_requests.lock().unwrap(), 0);
     assert_eq!(ids, ["sub"]);
-    assert!(log.contains("ERROR"), "{log}");
+    assert!(log.contains("status 307, redirects"), "{log}");
     assert!(!log.contains("secret"), "{log}");
 }
 

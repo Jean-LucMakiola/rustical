@@ -21,9 +21,13 @@ use std::{
 use tokio::sync::mpsc::Receiver;
 use tracing::{error, info, warn};
 use web_push::{
-    Claims, ContentEncoding, VapidSignatureBuilder, WebPushClient, WebPushError, WebPushMessage,
+    Claims, ContentEncoding, VapidSignatureBuilder, WebPushError, WebPushMessage,
     WebPushMessageBuilder,
+    request_builder::{build_request, parse_response},
 };
+
+/// Push servers have no reason to send more than a short error message
+const MAX_RESPONSE_SIZE: usize = 64 * 1024;
 
 mod endpoints;
 pub use endpoints::subscription_service;
@@ -62,13 +66,10 @@ pub enum DavPushError {
     StoreError(#[from] rustical_store::Error),
     #[error("Could not serialize push message: {0}")]
     XmlError(#[from] std::io::Error),
-    #[error("Web Push error: {0}")]
+    #[error("Web Push error: {}", describe_web_push_error(.0))]
     WebPushError(#[from] web_push::WebPushError),
-    #[error(
-        "Push server {host} answered with status {status}{}",
-        if (300..400).contains(.status) { ", redirects are not followed" } else { "" }
-    )]
-    UnexpectedStatus { host: String, status: u16 },
+    #[error("Web Push error: {0}")]
+    TransportError(String),
 }
 
 impl DavPushError {
@@ -198,12 +199,16 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
                 Ok(()) => {}
                 Err(err) if err.is_subscription_gone() => {
                     info!(
-                        "Deleting subscription {sub_id} on topic {sub_topic} because the push service says it no longer exists: {err}"
+                        "Deleting subscription {sub_id} on topic {sub_topic} because push server {} says it no longer exists: {err}",
+                        url.host_str().unwrap_or_default()
                     );
                     self.try_delete_subscription(&sub_id).await;
                 }
                 Err(err) => {
-                    error!("An error occured sending a WebDAV Push notification: {err}");
+                    error!(
+                        "Could not send a WebDAV Push notification to push server {}, keeping the subscription: {err}",
+                        url.host_str().unwrap_or_default()
+                    );
                 }
             }
         }
@@ -216,18 +221,40 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
         payload: &str,
     ) -> Result<(), DavPushError> {
         let message = build_message(self.vapid_key.clone(), subscription, payload)?;
-        let client = web_push::ReqwestWebPushClient::from_client(self.client.clone());
-        let host = message.endpoint.host().unwrap_or_default().to_owned();
-        match client.send(message).await {
-            // This includes all redirects. Leave out the response body: it usually contains the
-            // target, which can be the full push URL again. It can also override the status code,
-            // so the code is no reliable way to tell redirects from the rest
-            Err(WebPushError::Other(info)) => Err(DavPushError::UnexpectedStatus {
-                host,
-                status: info.code,
-            }),
-            result => Ok(result?),
+        let (status, size) = self
+            .send_message(message)
+            .await
+            .map_err(|err| DavPushError::TransportError(describe_transport_error(&err)))?;
+        if size > MAX_RESPONSE_SIZE {
+            return Err(WebPushError::ResponseTooLarge.into());
         }
+        // Leave out the response body: It often contains the full push URL, which lets anyone send
+        // messages to the client. web-push would also prefer a status code in the body to the real one.
+        Ok(parse_response(status, Vec::new())?)
+    }
+
+    /// Returns the status and the size of the response body, stops reading above `MAX_RESPONSE_SIZE`.
+    ///
+    /// `web_push::ReqwestWebPushClient` would put the response body into its errors.
+    async fn send_message(
+        &self,
+        message: WebPushMessage,
+    ) -> Result<(http::StatusCode, usize), reqwest::Error> {
+        let (parts, body) = build_request::<reqwest::Body>(message).into_parts();
+        let mut response = self
+            .client
+            .request(parts.method, parts.uri.to_string())
+            .headers(parts.headers)
+            .body(body)
+            .send()
+            .await?;
+        let mut size = 0;
+        while size <= MAX_RESPONSE_SIZE
+            && let Some(chunk) = response.chunk().await?
+        {
+            size += chunk.len();
+        }
+        Ok((response.status(), size))
     }
 
     /// Logs once per subscription that its push server is not allowed.
@@ -271,6 +298,51 @@ fn build_message(
         .build()?)
 }
 
+/// Leaves out the text that web-push takes from the response of the push server
+fn describe_web_push_error(err: &WebPushError) -> String {
+    let (WebPushError::Unauthorized(info)
+    | WebPushError::BadRequest(info)
+    | WebPushError::ServerError { info, .. }
+    | WebPushError::NotImplemented(info)
+    | WebPushError::EndpointNotValid(info)
+    | WebPushError::EndpointNotFound(info)
+    | WebPushError::Other(info)) = err
+    else {
+        return err.short_description().to_owned();
+    };
+    let note = if (300..400).contains(&info.code) {
+        ", redirects are not followed"
+    } else {
+        ""
+    };
+    format!("push server answered with status {}{note}", info.code)
+}
+
+/// Only uses fixed texts: The error can contain the full URL and its sources can contain text from
+/// the push server (e.g. the debug data of an HTTP/2 GOAWAY frame).
+fn describe_transport_error(err: &reqwest::Error) -> String {
+    let problem = if err.is_builder() {
+        "invalid request"
+    } else if err.is_connect() {
+        "could not connect to push server"
+    } else {
+        "connection to push server failed"
+    };
+    if err.is_timeout() {
+        return format!("{problem} (timed out)");
+    }
+    let sources = std::iter::successors(std::error::Error::source(err), |err| err.source());
+    sources
+        .filter_map(|err| err.downcast_ref::<std::io::Error>())
+        .last()
+        .map_or_else(
+            || problem.to_owned(),
+            |err| format!("{problem} ({})", err.kind()),
+        )
+}
+
+#[cfg(test)]
+mod log_tests;
 #[cfg(test)]
 mod redirect_tests;
 
