@@ -124,8 +124,9 @@ The second condition also keeps a secret. Without it, somebody who is new could 
 from a deleted one: only the hidden one would be refused. So both get the same answer, and a new
 reason to refuse must not get another one.
 
-Owners can do the same with everything that is not hidden from them (`claim_trashed_object`).
-Contacts have no unique UID in the database, `claim_trashed_contact` checks it for sharees.
+Owners can do the same with everything that is not hidden from them (`claim_trashed_object`, for
+calendars and address books). Contacts have no unique UID in the database: owners can have several
+with the same one, sharees cannot add another.
 
 ## Sync
 

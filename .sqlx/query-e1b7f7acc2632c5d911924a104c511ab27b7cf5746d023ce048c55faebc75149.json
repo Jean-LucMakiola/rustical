@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, vcf, deleted_at AS \"deleted_at: NaiveDateTime\" FROM addressobjects\n                WHERE (principal, addressbook_id) = (?, ?) AND id != ? AND instr(vcf, ?) > 0\n                ORDER BY deleted_at DESC",
+  "query": "SELECT id, vcf, deleted_at AS \"deleted_at: NaiveDateTime\" FROM addressobjects\n                WHERE (principal, addressbook_id) = (?, ?) AND instr(vcf, ?) > 0\n                ORDER BY deleted_at DESC",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 3
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "108575513c5377320d18e0ec6beb3b607d2543b0c61c1d50b7c3b82c62bebae1"
+  "hash": "e1b7f7acc2632c5d911924a104c511ab27b7cf5746d023ce048c55faebc75149"
 }

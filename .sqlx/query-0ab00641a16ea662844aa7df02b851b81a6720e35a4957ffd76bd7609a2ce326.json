@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, uid, ics, deleted_at AS \"deleted_at: NaiveDateTime\" FROM calendarobjects\n                WHERE (principal, cal_id) = (?1, ?2) AND (id = ?3 OR uid = ?4)\n                ORDER BY id = ?3 DESC LIMIT 1",
+  "query": "SELECT id, uid, ics, deleted_at AS \"deleted_at: NaiveDateTime\" FROM calendarobjects\n                WHERE principal = ?1 AND cal_id = ?2 AND (id = ?3 OR uid = ?4)\n                ORDER BY id = ?3 DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       true
     ]
   },
-  "hash": "879eecacbebad4f9c39894d609d7d448cb4306dac3c42b11a4adaa379947a317"
+  "hash": "0ab00641a16ea662844aa7df02b851b81a6720e35a4957ffd76bd7609a2ce326"
 }

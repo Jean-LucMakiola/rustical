@@ -258,3 +258,19 @@ async fn test_sync_no_changes_token(
             .unwrap(),
     );
 }
+
+/// Without a part of the UID all contacts would be parsed for every new one
+#[rstest]
+#[case("4F2A-11", "4F2A-11")]
+#[case("{4F2A-11}", "4F2A-11")]
+#[case("a,b\\cde", "cde")]
+#[case("é", "")]
+#[case("", "")]
+// What comes later may be folded
+#[case(
+    "0123456789{0123456789012345678901234567890123456789}",
+    "01234567890123456789012345678"
+)]
+fn test_plain_part(#[case] uid: &str, #[case] expected: &str) {
+    assert_eq!(super::plain_part(uid), expected);
+}

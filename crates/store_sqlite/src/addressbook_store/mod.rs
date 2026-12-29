@@ -3,10 +3,11 @@ use crate::BEGIN_IMMEDIATE;
 use crate::share_store::addressbook_name_shared;
 use async_trait::async_trait;
 use caldata::parser::ParserError;
+use chrono::NaiveDateTime;
 use rustical_ical::AddressObject;
 use rustical_store::{
     Addressbook, AddressbookReadStore, AddressbookWriteStore, CollectionMetadata,
-    CollectionOperation, CollectionOperationInfo, Error, synctoken::format_synctoken,
+    CollectionOperation, CollectionOperationInfo, CopyRule, Error, synctoken::format_synctoken,
 };
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
@@ -17,6 +18,21 @@ pub mod birthday_calendar;
 
 #[cfg(test)]
 mod tests;
+
+/// A part of `uid` that is in the text of every contact with it. The UID is only in this text, so
+/// this selects the few to parse: the longest run of characters that are never escaped, from the
+/// start of the UID, which is not folded.
+fn plain_part(uid: &str) -> &str {
+    let start = uid
+        .char_indices()
+        .map(|(index, _)| index)
+        .find(|index| *index >= 40)
+        .map_or(uid, |end| &uid[..end]);
+    start
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "-:.@_".contains(c)))
+        .max_by_key(|part| part.len())
+        .unwrap_or_default()
+}
 
 #[derive(Debug, Clone)]
 struct AddressObjectRow {
@@ -492,6 +508,80 @@ impl SqliteAddressbookStore {
         Ok(())
     }
 
+    /// Clients may add a deleted contact again under a new name: then the one in the trash bin with
+    /// the UID of `object` gets the name `object_id`, as with calendar objects. Nothing happens if
+    /// there is a contact with this name.
+    ///
+    /// For a sharee (`shared_since`) it is [`CopyRule::ForeignUid`] if that contact was deleted
+    /// before, or if a live one has the UID: somebody else was faster.
+    pub(crate) async fn claim_trashed_object(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        addressbook_id: &str,
+        shared_since: Option<NaiveDateTime>,
+        object_id: &str,
+        object: &AddressObject,
+    ) -> Result<(), Error> {
+        let Some(uid) = object.get_uid() else {
+            return Ok(());
+        };
+        let name_used = sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM addressobjects
+                WHERE (principal, addressbook_id, id) = (?, ?, ?)) AS "used!: bool""#,
+            principal,
+            addressbook_id,
+            object_id
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        if name_used {
+            return Ok(());
+        }
+        let part = plain_part(uid);
+        let same_uid: Vec<_> = sqlx::query!(
+            r#"SELECT id, vcf, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
+                WHERE (principal, addressbook_id) = (?, ?) AND instr(vcf, ?) > 0
+                ORDER BY deleted_at DESC"#,
+            principal,
+            addressbook_id,
+            part
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?
+        .into_iter()
+        .filter(|row| {
+            AddressObject::from_vcf(row.vcf.clone())
+                .is_ok_and(|stored| stored.get_uid() == Some(uid))
+        })
+        .collect();
+        // The one deleted last
+        let Some(trashed) = same_uid.first() else {
+            return Ok(());
+        };
+        let live = same_uid.iter().any(|row| row.deleted_at.is_none());
+        let before = |since| trashed.deleted_at.is_some_and(|at| at < since);
+        if live || shared_since.is_some_and(before) {
+            return match shared_since {
+                Some(_) => Err(CopyRule::ForeignUid.into()),
+                // The owner's contacts may have the same UID
+                None => Ok(()),
+            };
+        }
+        sqlx::query!(
+            r#"UPDATE addressobjects SET id = ? WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
+            object_id,
+            principal,
+            addressbook_id,
+            trashed.id
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        Ok(())
+    }
+
     async fn delete_object_impl<'e, E: Executor<'e, Database = Sqlite>>(
         executor: E,
         principal: &str,
@@ -746,6 +836,17 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
             .await
             .map_err(crate::Error::from)?;
 
+        if overwrite {
+            Self::claim_trashed_object(
+                &mut tx,
+                principal,
+                addressbook_id,
+                None,
+                object_id,
+                &object,
+            )
+            .await?;
+        }
         Self::put_object_impl(
             &mut *tx,
             principal,

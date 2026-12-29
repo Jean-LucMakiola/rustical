@@ -16,6 +16,7 @@ name = "insert_calendar_object"
 harness = false
 
 [dev-dependencies]
+serde_json.workspace = true
 rstest.workspace = true
 criterion.workspace = true
 rustical_ical = { workspace = true, features = ["test"] }

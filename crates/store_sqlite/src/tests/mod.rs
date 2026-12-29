@@ -220,3 +220,36 @@ async fn test_invalid_principal_id(
         ": not allowed since '$' symbol is reserved for principal impersonation"
     );
 }
+
+/// Reads and writes of one collection must not read the objects of all others: no query may scan
+/// these tables, except those that are for all collections
+#[tokio::test]
+async fn test_queries_for_objects_use_an_index() {
+    const FOR_ALL: &[&str] = &["NOT IN (", "VERSION:4.0", "date(deleted_at) < date(?)"];
+    let context = test_store_context().await;
+    let queries = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.sqlx");
+    let mut checked = 0;
+    for file in std::fs::read_dir(queries).unwrap() {
+        let file = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let query = file["query"].as_str().unwrap();
+        if !(query.contains("calendarobjects") || query.contains("addressobjects"))
+            || FOR_ALL.iter().any(|part| query.contains(part))
+        {
+            continue;
+        }
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {query}")))
+                .fetch_all(&context.db)
+                .await
+                .unwrap();
+        for (.., step) in plan {
+            assert!(
+                !step.starts_with("SCAN") || step.contains("CONSTANT ROW"),
+                "{step}: {query}"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 20, "{checked}");
+}

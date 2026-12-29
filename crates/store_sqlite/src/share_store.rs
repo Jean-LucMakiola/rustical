@@ -1053,7 +1053,7 @@ impl ShareStore for SqliteShareStore {
         // Clients may add an object again under a new name: then the one in the trash bin moves there
         let row = sqlx::query!(
             r#"SELECT id, uid, ics, deleted_at AS "deleted_at: NaiveDateTime" FROM calendarobjects
-                WHERE (principal, cal_id) = (?1, ?2) AND (id = ?3 OR uid = ?4)
+                WHERE principal = ?1 AND cal_id = ?2 AND (id = ?3 OR uid = ?4)
                 ORDER BY id = ?3 DESC LIMIT 1"#,
             owner,
             cal_id,
@@ -1323,11 +1323,11 @@ impl ShareStore for SqliteShareStore {
         let shared_since =
             Self::check_addressbook_write(&mut tx, owner, addressbook_id, sharee).await?;
         let topic = Self::live_addressbook(&mut tx, owner, addressbook_id).await?;
-        Self::claim_trashed_contact(
+        SqliteAddressbookStore::claim_trashed_object(
             &mut tx,
             owner,
             addressbook_id,
-            shared_since,
+            Some(shared_since),
             object_id,
             &object,
         )
@@ -1462,85 +1462,6 @@ impl SqliteShareStore {
                 err = format!("{err}"),
             );
         }
-    }
-
-    /// Adding a deleted contact again under a new name, as for calendar objects: a contact in the
-    /// trash bin with the UID of `object` gets the name `object_id`. [`CopyRule::ForeignUid`] if it
-    /// was deleted before `shared_since`, or if a live contact has the UID (somebody was faster).
-    async fn claim_trashed_contact(
-        conn: &mut SqliteConnection,
-        owner: &str,
-        addressbook_id: &str,
-        shared_since: NaiveDateTime,
-        object_id: &str,
-        object: &AddressObject,
-    ) -> Result<(), Error> {
-        let Some(uid) = object.get_uid() else {
-            return Ok(());
-        };
-        // Whether the contact with this name is in the trash bin, if there is one
-        let named = sqlx::query_scalar!(
-            r#"SELECT deleted_at IS NOT NULL AS "deleted!: bool" FROM addressobjects
-                WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
-            owner,
-            addressbook_id,
-            object_id
-        )
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(crate::Error::from)?;
-        if named == Some(false) {
-            return Ok(());
-        }
-        // The UID is only in the text of a contact: its start selects the few to parse. It is
-        // short and plain enough to be neither folded nor escaped there
-        let start: String = uid
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || "-:.@_".contains(*c))
-            .take(30)
-            .collect();
-        let same_uid: Vec<_> = sqlx::query!(
-            r#"SELECT id, vcf, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
-                WHERE (principal, addressbook_id) = (?, ?) AND id != ? AND instr(vcf, ?) > 0
-                ORDER BY deleted_at DESC"#,
-            owner,
-            addressbook_id,
-            object_id,
-            start
-        )
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(crate::Error::from)?
-        .into_iter()
-        .filter(|row| {
-            AddressObject::from_vcf(row.vcf.clone())
-                .is_ok_and(|stored| stored.get_uid() == Some(uid))
-        })
-        .collect();
-        if same_uid.iter().any(|row| row.deleted_at.is_none()) {
-            return Err(CopyRule::ForeignUid.into());
-        }
-        if named.is_some() {
-            return Ok(());
-        }
-        // The one deleted last
-        let Some(trashed) = same_uid.first() else {
-            return Ok(());
-        };
-        if trashed.deleted_at.is_some_and(|at| at < shared_since) {
-            return Err(CopyRule::ForeignUid.into());
-        }
-        sqlx::query!(
-            r#"UPDATE addressobjects SET id = ? WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
-            object_id,
-            owner,
-            addressbook_id,
-            trashed.id
-        )
-        .execute(&mut *conn)
-        .await
-        .map_err(crate::Error::from)?;
-        Ok(())
     }
 
     async fn personal_data_impl(

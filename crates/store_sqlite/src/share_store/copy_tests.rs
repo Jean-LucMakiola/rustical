@@ -1712,6 +1712,21 @@ async fn test_contacts_through_a_share() {
     assert!(matches!(old, Err(Error::NotFound)));
     // Only once
     copy_rule(put("c3", card("Sixth")).await, CopyRule::ForeignUid);
+    // The owner under a new name: it is not in the trash bin anymore, where a sharee would find it
+    let owner_put = async |id, name| {
+        AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", id, card(name), true)
+            .await
+            .unwrap();
+    };
+    owner_delete("c2").await;
+    owner_put("c4", "Owner").await;
+    copy_rule(put("c2", card("Sixth")).await, CopyRule::ForeignUid);
+    // The owner can have several with one UID: a deletion of one can still be undone
+    owner_put("c2", "Second").await;
+    owner_delete("c2").await;
+    put("c2", card("Second")).await.unwrap();
+    assert!(get("c4").await.unwrap().get_vcf().contains("Owner"));
+    owner_delete("c4").await;
 
     // Not what was deleted before the book was shared with it
     owner_delete("c2").await;
