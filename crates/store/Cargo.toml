@@ -37,6 +37,7 @@ futures-core.workspace = true
 tower-sessions.workspace = true
 vtimezones-rs.workspace = true
 password-auth.workspace = true
+rand.workspace = true
 
 [dev-dependencies]
 rstest.workspace = true

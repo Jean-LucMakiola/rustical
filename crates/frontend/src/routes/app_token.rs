@@ -10,18 +10,9 @@ use axum::{
 use axum_extra::TypedHeader;
 use headers::{ContentType, HeaderMapExt, Host};
 use http::{HeaderValue, StatusCode, header};
-use rand::{RngExt, distr::Alphanumeric};
 use rustical_dav::rfc_3986_percent_encode;
 use rustical_store::auth::{AuthenticationProvider, Principal};
 use serde::Deserialize;
-
-pub fn generate_app_token() -> String {
-    rand::rng()
-        .sample_iter(Alphanumeric)
-        .map(char::from)
-        .take(64)
-        .collect()
-}
 
 #[derive(Template)]
 #[template(path = "apple_configuration/template.xml")]
@@ -51,14 +42,10 @@ pub async fn route_post_app_token<AP: AuthenticationProvider>(
         return Ok((StatusCode::BAD_REQUEST, "empty app name").into_response());
     }
     assert_eq!(user_id, user.id);
-    let token = generate_app_token();
-    let mut token_id = auth_provider
-        .add_app_token(&user.id, name.clone(), token.clone())
+    let (_id, token) = auth_provider
+        .create_app_token(&user.id, name.clone())
         .await?;
-    // Get first 4 characters of token identifier
-    token_id.truncate(4);
-    // This will be a hint for the token validator which app token hash to verify against
-    let token = format!("{token_id}_{token}");
+    let token = token.into_inner();
     if apple {
         let profile = AppleConfig {
             token_name: name,

@@ -1,7 +1,8 @@
 pub mod middleware;
 mod principal;
-use crate::error::Error;
+use crate::{Secret, error::Error};
 use async_trait::async_trait;
+use rand::{RngExt, distr::Alphanumeric};
 
 mod principal_type;
 pub use principal_type::*;
@@ -10,6 +11,16 @@ mod error;
 pub use error::UnauthorizedError;
 
 pub use principal::{AppToken, Principal};
+
+/// A new random app token, without the hint of [`AuthenticationProvider::create_app_token`]
+#[must_use]
+pub fn generate_app_token() -> String {
+    rand::rng()
+        .sample_iter(Alphanumeric)
+        .map(char::from)
+        .take(64)
+        .collect()
+}
 
 /// The `AuthenticationProvider` is the principal store for rustical.
 #[async_trait]
@@ -102,6 +113,21 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
             }
         }
         Ok(None)
+    }
+
+    /// Creates an app token. Returns its identifier and the secret, which is not stored and
+    /// cannot be read again.
+    async fn create_app_token(
+        &self,
+        user_id: &str,
+        name: String,
+    ) -> Result<(String, Secret<String>), Error> {
+        let token = generate_app_token();
+        let id = self.add_app_token(user_id, name, token.clone()).await?;
+        // The first 4 characters of the identifier are a hint for the token validator which app
+        // token hash to verify against
+        let hint: String = id.chars().take(4).collect();
+        Ok((id, Secret(format!("{hint}_{token}"))))
     }
 
     /// Returns a token identifier

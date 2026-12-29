@@ -2,7 +2,7 @@ use super::{
     NextcloudFlow, NextcloudFlows, NextcloudLoginPoll, NextcloudLoginResponse,
     NextcloudSuccessResponse,
 };
-use crate::{pages::DefaultLayoutData, routes::app_token::generate_app_token};
+use crate::pages::DefaultLayoutData;
 use askama::Template;
 use axum::{
     Extension, Form, Json,
@@ -13,7 +13,7 @@ use axum_extra::TypedHeader;
 use chrono::{Duration, Utc};
 use headers::{HeaderMapExt, Host, UserAgent};
 use http::{HeaderMap, StatusCode};
-use rustical_store::auth::{AuthenticationProvider, Principal};
+use rustical_store::auth::{AuthenticationProvider, Principal, generate_app_token};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::instrument;
