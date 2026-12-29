@@ -6,11 +6,15 @@ use http::{StatusCode, header};
 use rustical_store_sqlite::tests::test_store_context;
 use serde_json::json;
 use std::{
+    cell::RefCell,
     io::Write,
-    sync::{Arc, Mutex},
+    sync::Once,
     task::{Context, Poll, Waker},
 };
 use tower::ServiceExt;
+use tracing_subscriber::{
+    Layer, filter::dynamic_filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 /// `user` exists in every test store
 const USER: &str = "/v1/accounts/user";
@@ -116,36 +120,44 @@ async fn test_change_completes_without_the_caller() {
     .unwrap();
 }
 
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+thread_local! {
+    /// What this thread has logged, if it wants to know
+    static LOG: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+struct Log;
 
 impl Write for Log {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().write(buf)
+        LOG.with_borrow_mut(|log| log.as_mut().map_or(Ok(buf.len()), |log| log.write(buf)))
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
 
-impl Log {
-    fn take(&self) -> String {
-        String::from_utf8(std::mem::take(&mut *self.0.lock().unwrap())).unwrap()
-    }
+/// From now on, at all levels. One subscriber for all threads: which log points are in use is
+/// remembered for the whole process, so subscribers of single threads miss some.
+fn start_log() {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(|| Log)
+            .with_filter(dynamic_filter_fn(|_, _| LOG.with_borrow(Option::is_some)));
+        tracing_subscriber::registry().with(layer).init();
+    });
+    LOG.set(Some(vec![]));
+}
+
+fn take_log() -> String {
+    String::from_utf8(LOG.replace(Some(vec![])).unwrap()).unwrap()
 }
 
 /// Every change is logged with what it did and to whom, and no name or secret at any level
 #[tokio::test]
 async fn test_audit_log() {
-    let log = Log::default();
-    let writer = log.clone();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish(),
-    );
+    start_log();
     let context = test_store_context().await;
     let admin = Admin::new(&context);
     let ann = "/v1/accounts/ann";
@@ -153,9 +165,9 @@ async fn test_audit_log() {
     let share = "/v1/accounts/ann/collections/calendar/cal/shares/user";
     let mut everything = String::new();
     let mut step = async |method: &str, uri: &str, body, expected: &str| {
-        log.take();
+        take_log();
         let answer = admin.ok(method, uri, body).await;
-        let written = log.take();
+        let written = take_log();
         let changes: Vec<_> = written
             .lines()
             .filter(|line| line.contains("admin API: "))
@@ -253,7 +265,7 @@ async fn test_audit_log() {
     .await;
 
     // The id of an app token is only known afterwards
-    log.take();
+    take_log();
     let tokens = "/v1/accounts/user/app-tokens";
     let token = admin
         .ok("POST", tokens, Some(json!({"name": "CANARY-5"})))
@@ -264,7 +276,7 @@ async fn test_audit_log() {
     );
     admin.ok("GET", tokens, None).await;
     admin.ok("DELETE", &format!("{tokens}/{id}"), None).await;
-    let written = log.take();
+    let written = take_log();
     for change in ["created", "revoked"] {
         let expected = format!(r#"admin API: app token {change} account="user" app_token="{id}""#);
         assert!(
@@ -279,7 +291,7 @@ async fn test_audit_log() {
     let value = format!("Bearer {wrong}").parse().unwrap();
     request.headers_mut().insert(header::AUTHORIZATION, value);
     admin.send(request).await;
-    let written = log.take();
+    let written = take_log();
     assert!(written.contains("WARN"), "{written}");
     everything.push_str(&written);
 
@@ -291,14 +303,7 @@ async fn test_audit_log() {
 /// A made-up account name cannot write lines of its own into the log
 #[tokio::test]
 async fn test_log_injection() {
-    let log = Log::default();
-    let writer = log.clone();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish(),
-    );
+    start_log();
     let context = test_store_context().await;
     let admin = Admin::new(&context);
     admin
@@ -313,7 +318,7 @@ async fn test_log_injection() {
     admin
         .ok("DELETE", "/v1/accounts/a%0Aadmin%20API:%20forged", None)
         .await;
-    let log = log.take();
+    let log = take_log();
     assert!(log.contains("account deleted"));
     assert!(
         !log.lines().any(|line| line.starts_with("admin API")),
