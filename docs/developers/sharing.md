@@ -126,7 +126,8 @@ reason to refuse must not get another one.
 
 Owners can do the same with everything that is not hidden from them (`claim_trashed_object`, for
 calendars and address books). Contacts have no unique UID in the database: owners can have several
-with the same one, sharees cannot add another.
+with the same one, sharees cannot add another, only undo the deletion of one that was there. An
+empty UID counts as none (`uid_of`).
 
 ## Sync
 

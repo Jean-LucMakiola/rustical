@@ -19,6 +19,11 @@ pub mod birthday_calendar;
 #[cfg(test)]
 mod tests;
 
+/// Contacts may have no UID, and an empty one says no more than none
+pub fn uid_of(object: &AddressObject) -> Option<&str> {
+    object.get_uid().filter(|uid| !uid.trim().is_empty())
+}
+
 /// A part of `uid` that is in the text of every contact with it. The UID is only in this text, so
 /// this selects the few to parse: the longest run of characters that are never escaped, from the
 /// start of the UID, which is not folded.
@@ -522,7 +527,7 @@ impl SqliteAddressbookStore {
         object_id: &str,
         object: &AddressObject,
     ) -> Result<(), Error> {
-        let Some(uid) = object.get_uid() else {
+        let Some(uid) = uid_of(object) else {
             return Ok(());
         };
         let name_used = sqlx::query_scalar!(
@@ -553,7 +558,7 @@ impl SqliteAddressbookStore {
         .into_iter()
         .filter(|row| {
             AddressObject::from_vcf(row.vcf.clone())
-                .is_ok_and(|stored| stored.get_uid() == Some(uid))
+                .is_ok_and(|stored| uid_of(&stored) == Some(uid))
         })
         .collect();
         // The one deleted last

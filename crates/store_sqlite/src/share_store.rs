@@ -1,3 +1,4 @@
+use crate::addressbook_store::uid_of;
 use crate::calendar_store::ObjectColumns;
 use crate::{BEGIN_IMMEDIATE, ChangeOperation, SqliteAddressbookStore, SqliteCalendarStore};
 use async_trait::async_trait;
@@ -1350,6 +1351,10 @@ impl ShareStore for SqliteShareStore {
             }
             Some(row) => {
                 let stored = AddressObject::from_vcf(row.vcf)?;
+                // Another contact would destroy the deleted one
+                if row.deleted_at.is_some() && uid_of(&stored) != uid_of(&object) {
+                    return Err(CopyRule::TrashHref.into());
+                }
                 // For the sharee there is no contact now if it was deleted
                 let seen = row.deleted_at.is_none().then(|| stored.get_etag());
                 preconditions.check(seen.as_deref())?;

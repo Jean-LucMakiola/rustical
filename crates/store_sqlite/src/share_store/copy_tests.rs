@@ -1145,6 +1145,61 @@ async fn test_unseen_deleted_objects_are_out_of_reach() {
     }
 }
 
+/// Another contact neither replaces a deleted one with the same file name, nor one that has no UID
+/// either
+#[rstest]
+#[case("UID:other\r\n")]
+#[case("UID:\r\n")]
+#[case("")]
+#[tokio::test]
+async fn test_other_contacts_keep_deleted_ones(#[case] uid: &str) {
+    let context = setup().await;
+    let resolved = book_copy(Access::Write);
+    let card = |uid: &str, name: &str| {
+        AddressObject::from_vcf(format!(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\n{uid}FN:{name}\r\nEND:VCARD\r\n"
+        ))
+        .unwrap()
+    };
+    let put = async |id: &str, object: AddressObject| {
+        let stores = (&context.addr_store, &context.share_store);
+        let conditions = Preconditions::default();
+        shared::put_address_object(stores.0, stores.1, &resolved, id, object, true, conditions)
+            .await
+    };
+    let owner_put = async |id: &str, object: AddressObject| {
+        AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", id, object, true)
+            .await
+            .unwrap();
+    };
+    let trash = async || {
+        let sql = "SELECT vcf FROM addressobjects WHERE deleted_at IS NOT NULL ORDER BY id";
+        sqlx::query_scalar::<_, String>(sql)
+            .fetch_all(&context.db)
+            .await
+            .unwrap()
+    };
+    for (id, uid) in [("c", "UID:c\r\n"), ("none", uid)] {
+        owner_put(id, card(uid, "Deleted")).await;
+        AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", id, true)
+            .await
+            .unwrap();
+    }
+    let before = trash().await;
+    copy_rule(put("c", card(uid, "New")).await, CopyRule::TrashHref);
+    if uid != "UID:other\r\n" {
+        put("n1", card(uid, "New")).await.unwrap();
+        put("n2", card(uid, "New")).await.unwrap();
+        owner_put("n3", card(uid, "New")).await;
+    }
+    assert_eq!(trash().await, before);
+    // Itself it can be added again
+    put("none", card(uid, "Again")).await.unwrap();
+    assert_eq!(trash().await.len(), 1);
+    // A live one is changed like any other, also its UID
+    put("none", card("UID:changed\r\n", "Again")).await.unwrap();
+}
+
 /// Otherwise who got the share between the two deletions could add it again
 #[tokio::test]
 async fn test_deleting_again_keeps_the_time() {

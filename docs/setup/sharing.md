@@ -136,7 +136,8 @@ gone, only the administrator can get an item back, from the database or a backup
 
 An item cannot be added (`409`) while there is another one with the same UID: one with another file
 name, one that is hidden, or one that was deleted before the person had access. The answer does not
-say which. Clients create unique UIDs, so this only happens with imports and copies.
+say which. Clients create unique UIDs, so this only happens with imports and copies. Another item
+with the file name of a deleted one cannot be added either: it would replace that one.
 
 ## When a share ends
 
