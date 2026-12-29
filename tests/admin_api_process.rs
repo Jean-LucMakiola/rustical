@@ -2,6 +2,7 @@
 use http::{Method, StatusCode};
 use reqwest::{Client, Response};
 use std::{
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -184,7 +185,10 @@ async fn test_tcp() {
         StatusCode::CREATED
     );
 
-    // Ends when asked to, although the client keeps its connection
+    // Ends when asked to, although a client keeps its connection and another never ends its request
+    let mut half = std::net::TcpStream::connect(&address).unwrap();
+    half.write_all(b"GET /v1/acc").unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
     let id = server.0.id().to_string();
     assert!(Command::new("kill").arg(id).status().unwrap().success());
     for _ in 0..200 {

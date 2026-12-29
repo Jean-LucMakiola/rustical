@@ -20,8 +20,10 @@ use rustical_store_sqlite::SqliteShareStore;
 use rustical_store_sqlite::{SqliteDavPushStore, create_db_pool};
 use setup_tracing::setup_tracing;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::Receiver;
+use tokio::task::JoinHandle;
 use tower::Layer;
 use tower_http::normalize_path::NormalizePathLayer;
 use tracing::{info, warn};
@@ -236,13 +238,36 @@ pub async fn cmd_serve(
         }
     };
 
-    serve_task.await?;
-    if let Some(admin_task) = admin_task {
-        admin_task.await?;
-    }
-
-    Ok(())
+    wait_for_end(serve_task, admin_task).await
 }
+
+/// A client that never finishes its request must not keep the server from ending
+async fn wait_for_end(
+    serve_task: JoinHandle<()>,
+    admin_task: Option<JoinHandle<()>>,
+) -> Result<()> {
+    let served = async {
+        serve_task.await?;
+        if let Some(admin_task) = admin_task {
+            admin_task.await?;
+        }
+        Ok(())
+    };
+    let too_long = async {
+        shutdown_signal().await;
+        tokio::time::sleep(SHUTDOWN_LIMIT).await;
+    };
+    tokio::select! {
+        result = served => result,
+        () = too_long => {
+            warn!("Shutting down although there are unfinished requests");
+            Ok(())
+        }
+    }
+}
+
+/// How long requests may take to finish when the server is asked to end. Docker waits 10 seconds
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 
 async fn shutdown_signal() -> () {
     let ctrl_c = async {
