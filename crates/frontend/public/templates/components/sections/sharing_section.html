@@ -1,4 +1,4 @@
-<h2>Shared with {{ user.id }}</h2>
+<h2>Shared with {{ user.name() }}</h2>
 {% if let Some(error) = error %}
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}

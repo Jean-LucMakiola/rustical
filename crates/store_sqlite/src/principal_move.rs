@@ -203,6 +203,10 @@ async fn plan(
         return Ok(Ok(Plan::Move { replace: false }));
     }
     let mut content = Content::new();
+    // Whoever knows it must not get into the account that is moved here
+    if has_password(conn, to).await? {
+        content.insert("passwords", 1);
+    }
     for (table, column, what) in PRINCIPAL_COLUMNS {
         // Every login brings the address again
         if *table == "principal_emails" {
@@ -237,6 +241,16 @@ async fn exists(conn: &mut SqliteConnection, id: &str) -> Result<bool, sqlx::Err
     .await
 }
 
+async fn has_password(conn: &mut SqliteConnection, id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM principals WHERE id = ? AND password_hash IS NOT NULL)
+            AS "has!: bool""#,
+        id
+    )
+    .fetch_one(conn)
+    .await
+}
+
 async fn principal_of_alias(
     conn: &mut SqliteConnection,
     alias: &str,
@@ -256,7 +270,7 @@ async fn move_principal(
 ) -> Result<Content, sqlx::Error> {
     // An empty principal: only what its own logins and administrators have set counts
     let replaced = sqlx::query!(
-        r#"SELECT displayname, password_hash, disabled, email AS "email?: String"
+        r#"SELECT displayname, disabled, email AS "email?: String"
             FROM principals LEFT JOIN principal_emails ON principal = id WHERE id = ?"#,
         to
     )
@@ -269,19 +283,17 @@ async fn move_principal(
         .execute(&mut *conn)
         .await?;
 
-    let (displayname, password_hash, disabled, email) = replaced
-        .map_or_default(|row| (row.displayname, row.password_hash, row.disabled, row.email));
+    let (displayname, disabled, email) =
+        replaced.map_or_default(|row| (row.displayname, row.disabled, row.email));
     // Without a name others have seen the id, so that they go on seeing the old one
     sqlx::query!(
         r#"UPDATE principals SET
             id = ?1,
             displayname = COALESCE(displayname, ?2, id),
-            password_hash = COALESCE(password_hash, ?3),
-            disabled = disabled OR ?4
-            WHERE id = ?5"#,
+            disabled = disabled OR ?3
+            WHERE id = ?4"#,
         to,
         displayname,
-        password_hash,
         disabled,
         from
     )

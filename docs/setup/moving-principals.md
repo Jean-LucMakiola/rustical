@@ -52,8 +52,8 @@ far.
 - **Without content**, for example because somebody signed in too early: it is replaced. A display name
   it has is used if the user had none, its e-mail address is used, and if it was disabled the user is
   disabled.
-- **With anything in it**: refused, and it says what is there. That includes the trash bin, app tokens
-  and shares. RustiCal never merges two users. Delete the one that is not needed with
+- **With anything in it**: refused, and it says what is there. That includes the trash bin, app tokens,
+  a password and shares. RustiCal never merges two users. Delete the one that is not needed with
   `rustical principals remove <id>`, or with `--delete-collections` together with all it has.
 
 ## Devices
@@ -63,7 +63,7 @@ RustiCal answers them with the same addresses as before. If their calendars sudd
 addresses, some apps would show them twice and others would delete theirs, with changes that were
 not uploaded yet.
 
-- New devices use the new id. RustiCal shows it with every new app token.
+- New devices use the new id. It is on the profile page, above the app tokens.
 - Both work at the same time, also for one device each.
 - Who has the web page open has to sign in again.
 

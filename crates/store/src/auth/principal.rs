@@ -35,6 +35,12 @@ pub struct Principal {
 }
 
 impl Principal {
+    /// What people call it: the display name, or the id without one
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.displayname.as_deref().unwrap_or(&self.id)
+    }
+
     /// Returns true if the user is either
     /// - the principal itself
     /// - has full access to the prinicpal (is member)

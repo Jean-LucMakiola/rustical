@@ -508,6 +508,7 @@ async fn test_refused_as_a_whole(
 /// Any single thing makes a principal not empty
 #[rstest]
 #[case("INSERT INTO app_tokens (id, principal, token, displayname) VALUES ('t', '1', 'x', 'x')")]
+#[case("UPDATE principals SET password_hash = 'x' WHERE id = '1'")]
 #[case("INSERT INTO memberships VALUES ('1', 'team')")]
 #[case("INSERT INTO memberships VALUES ('user', '1')")]
 #[case("INSERT INTO principal_aliases (alias, principal) VALUES ('one', '1')")]

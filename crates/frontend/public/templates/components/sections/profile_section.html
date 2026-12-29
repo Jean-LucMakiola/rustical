@@ -1,4 +1,4 @@
-<h2>{{ user.id }}'s Profile</h2>
+<h2>{{ user.name() }}'s Profile</h2>
 
 {% let groups = user.memberships_without_self() %}
 {% if groups.len() > 0 %}
@@ -11,6 +11,7 @@
 {% endif %}
 
 <h3>App tokens</h3>
+<p>Username for your devices: <code>{{ user.id }}</code></p>
 <table id="app-tokens">
   <thead>
     <tr>

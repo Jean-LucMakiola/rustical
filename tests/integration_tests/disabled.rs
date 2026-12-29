@@ -585,6 +585,23 @@ async fn test_oidc_login() {
     let answer = call(&app, "GET", page, session(&cookie), "").await;
     assert_eq!(answer.status, StatusCode::OK);
 
+    // The name for people, the id for devices
+    let mut anna = context
+        .principal_store
+        .get_principal("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    anna.displayname = Some("Anna B.".to_owned());
+    context
+        .principal_store
+        .insert_principal(anna, true)
+        .await
+        .unwrap();
+    let answer = call(&app, "GET", page, session(&cookie), "").await;
+    assert!(answer.body.contains("Anna B.'s Profile") || answer.body.contains("Anna B.&#39;s"));
+    assert!(answer.body.contains("devices: <code>anna</code>"));
+
     // Moved, but the claim is still the old id (or somebody else has this username now): neither
     // into the moved account nor into a new one. Sessions from before have ended too
     let moves = [PrincipalMove {
