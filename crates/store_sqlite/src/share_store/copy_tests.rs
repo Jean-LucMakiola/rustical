@@ -1145,6 +1145,42 @@ async fn test_unseen_deleted_objects_are_out_of_reach() {
     }
 }
 
+/// Otherwise who got the share between the two deletions could add it again
+#[tokio::test]
+async fn test_deleting_again_keeps_the_time() {
+    let context = setup().await;
+    owner_put(&context, "e", object("e", "")).await;
+    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:e\r\nFN:x\r\nEND:VCARD\r\n";
+    let card = AddressObject::from_vcf(card.to_owned()).unwrap();
+    AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", "e", card, true)
+        .await
+        .unwrap();
+    for table in ["calendarobjects", "addressobjects"] {
+        let first = "2020-01-01 00:00:00";
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET deleted_at = ?"
+        )))
+        .bind(first)
+        .execute(&context.db)
+        .await
+        .unwrap();
+        if table == "calendarobjects" {
+            context.cal_store.delete_object(OWNER, CAL, "e", true).await
+        } else {
+            AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", "e", true)
+                .await
+        }
+        .unwrap();
+        let time: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT deleted_at FROM {table}"
+        )))
+        .fetch_one(&context.db)
+        .await
+        .unwrap();
+        assert_eq!(time, first, "{table}");
+    }
+}
+
 /// Several people add a deleted object or contact again at the same time, all under new names or
 /// all only if there is none: it is there once, and the others get to know why
 #[rstest]

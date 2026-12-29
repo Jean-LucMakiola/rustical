@@ -688,7 +688,12 @@ async fn test_database_of_an_older_version() {
             std::fs::copy(all.join(&name), older.join(&name)).unwrap();
         }
     }
-    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    // One connection: several to a database in memory lock each other's schema
+    let db = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
     let migrator = sqlx::migrate::Migrator::new(older.as_path()).await.unwrap();
     std::fs::remove_dir_all(&older).unwrap();
     migrator.run(&db).await.unwrap();

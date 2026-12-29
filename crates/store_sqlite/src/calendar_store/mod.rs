@@ -830,8 +830,9 @@ impl SqliteCalendarStore {
         use_trashbin: bool,
     ) -> Result<(), Error> {
         if use_trashbin {
+            // Deleting it again keeps the time: it decides who may add the object again
             sqlx::query!(
-                "UPDATE calendarobjects SET deleted_at = datetime(), updated_at = datetime() WHERE (principal, cal_id, id) = (?, ?, ?)",
+                "UPDATE calendarobjects SET deleted_at = coalesce(deleted_at, datetime()), updated_at = datetime() WHERE (principal, cal_id, id) = (?, ?, ?)",
                 principal,
                 cal_id,
                 object_id

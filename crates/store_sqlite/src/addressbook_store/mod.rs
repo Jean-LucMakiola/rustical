@@ -590,8 +590,9 @@ impl SqliteAddressbookStore {
         use_trashbin: bool,
     ) -> Result<(), rustical_store::Error> {
         if use_trashbin {
+            // Deleting it again keeps the time: it decides who may add the object again
             sqlx::query!(
-                "UPDATE addressobjects SET deleted_at = datetime(), updated_at = datetime() WHERE (principal, addressbook_id, id) = (?, ?, ?)",
+                "UPDATE addressobjects SET deleted_at = coalesce(deleted_at, datetime()), updated_at = datetime() WHERE (principal, addressbook_id, id) = (?, ?, ?)",
                 principal,
                 addressbook_id,
                 object_id
