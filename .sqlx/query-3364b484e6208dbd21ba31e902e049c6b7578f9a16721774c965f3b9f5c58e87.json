@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calendars SET displayname = ? WHERE (principal, id) = (?, ?) AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3364b484e6208dbd21ba31e902e049c6b7578f9a16721774c965f3b9f5c58e87"
+}

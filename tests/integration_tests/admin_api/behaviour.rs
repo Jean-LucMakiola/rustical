@@ -389,6 +389,55 @@ async fn test_collections() {
 }
 
 /// Without the choice nothing at all is deleted, with it everything
+/// The app of the owner may change something else at the same moment
+#[tokio::test(flavor = "multi_thread")]
+async fn test_rename_changes_nothing_else() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    for (kind, body, set, get) in [
+        (
+            "calendar",
+            json!({"components": ["VEVENT"]}),
+            "UPDATE calendars SET color = ?",
+            "SELECT color FROM calendars",
+        ),
+        (
+            "addressbook",
+            json!({}),
+            "UPDATE addressbooks SET description = ?",
+            "SELECT description FROM addressbooks",
+        ),
+    ] {
+        let uri = format!("{OWNER}/collections/{kind}/new");
+        admin.ok("PUT", &uri, Some(body)).await;
+        let change = async {
+            for n in 0..50 {
+                sqlx::query(set)
+                    .bind(n.to_string())
+                    .execute(&context.db)
+                    .await
+                    .unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                let left: String = sqlx::query_scalar(get)
+                    .fetch_one(&context.db)
+                    .await
+                    .unwrap();
+                assert_eq!(left, n.to_string(), "{kind}");
+            }
+        };
+        let rename = async {
+            loop {
+                let name = Some(json!({"displayname": "Name"}));
+                admin.ok("PATCH", &uri, name).await;
+            }
+        };
+        tokio::select! {
+            () = change => {}
+            () = rename => {}
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_delete() {
     let context = test_store_context().await;
@@ -495,7 +544,7 @@ async fn test_shares() {
     .execute(&context.db)
     .await
     .unwrap();
-    // The store would take this for `ann`
+    // Not the same as `ann`
     sqlx::query("INSERT INTO principals (id, principal_type) VALUES (' ann', 'INDIVIDUAL')")
         .execute(&context.db)
         .await
@@ -507,13 +556,19 @@ async fn test_shares() {
         let answer = admin.call("PATCH", ann, access("write")).await;
         assert_eq!(answer.error(), (404, "share_not_found"));
         // Only the id, nothing that resolves to it
-        for sharee in ["ann@example.com", "%20ann", "ann%20"] {
+        for sharee in ["ann@example.com", "ann%20", "Ann"] {
             let answer = admin
                 .call("PUT", &format!("{shares}/{sharee}"), access("read"))
                 .await;
             assert_eq!(answer.error(), (404, "sharee_not_found"), "{sharee}");
         }
         assert_eq!(admin.ok("GET", shares, None).await, json!({"shares": []}));
+        let other = &format!("{shares}/%20ann");
+        assert_eq!(
+            admin.ok("PUT", other, access("read")).await["sharee"],
+            " ann"
+        );
+        admin.ok("DELETE", other, None).await;
 
         let first = admin.ok("PUT", ann, access("read")).await;
         assert_eq!(
@@ -592,4 +647,102 @@ async fn test_no_content() {
             .iter()
             .all(|answer| !answer.to_string().to_lowercase().contains("canary"))
     );
+}
+
+/// Whatever happens at the same moment, nobody else gets the share. With both accounts the store
+/// would call the name ambiguous, without `x@example.com` it would mean `eve`
+#[tokio::test(flavor = "multi_thread")]
+async fn test_share_while_the_sharee_is_deleted() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    seed_user(&get_app(context.clone())).await;
+    admin.ok("PUT", "/v1/accounts/eve", Some(json!({}))).await;
+    sqlx::query("INSERT INTO principal_emails (email, principal) VALUES ('x@example.com', 'eve')")
+        .execute(&context.db)
+        .await
+        .unwrap();
+    let sharee = "/v1/accounts/x@example.com";
+    for collection in ["calendar/cal", "addressbook/book"] {
+        let shares = format!("{OWNER}/collections/{collection}/shares");
+        let share = format!("{shares}/x@example.com");
+        for _ in 0..20 {
+            admin.ok("PUT", sharee, Some(json!({}))).await;
+            let put = || admin.call("PUT", &share, Some(json!({"access": "write"})));
+            let (deleted, first, second, third) =
+                tokio::join!(admin.call("DELETE", sharee, None), put(), put(), put());
+            assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+            for answer in [first, second, third] {
+                if answer.status == StatusCode::OK {
+                    assert_eq!(answer.body["sharee"], "x@example.com");
+                } else {
+                    assert_eq!(answer.error(), (404, "sharee_not_found"));
+                }
+            }
+            assert_eq!(admin.ok("GET", &shares, None).await, json!({"shares": []}));
+        }
+    }
+}
+
+/// Using an account while it is deleted and created again is never an error of the server
+#[tokio::test(flavor = "multi_thread")]
+async fn test_use_while_deleted_and_created_again() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    admin.ok("PUT", "/v1/accounts/ben", Some(json!({}))).await;
+    let delete_and_create = async {
+        for _ in 0..150 {
+            admin
+                .call("DELETE", &format!("{ANN}?delete_collections=true"), None)
+                .await;
+            admin.ok("PUT", ANN, Some(json!({}))).await;
+        }
+    };
+    let repeat = async |method: &str, path: &str, body: Value, expected: &[&str]| {
+        loop {
+            let uri = format!("{ANN}/{path}");
+            let answer = admin.call(method, &uri, Some(body.clone())).await;
+            if !answer.status.is_success() {
+                let (_, code) = answer.error();
+                assert!(expected.contains(&code), "{method} {path}: {code}");
+            }
+        }
+    };
+    let calendar = json!({"components": ["VEVENT"]});
+    let gone = ["account_not_found"];
+    let nothing = ["account_not_found", "collection_not_found"];
+    let shares = "collections/calendar/cal/shares/ben";
+    tokio::select! {
+        () = delete_and_create => {}
+        () = repeat("POST", "app-tokens", json!({"name": "Phone"}), &gone) => {}
+        () = repeat("PUT", "collections/calendar/cal", calendar.clone(), &gone) => {}
+        () = repeat("PUT", "collections/calendar/cal", calendar, &gone) => {}
+        () = repeat("PUT", "collections/addressbook/book", json!({}), &gone) => {}
+        () = repeat("PUT", shares, json!({"access": "read"}), &nothing) => {}
+    }
+}
+
+/// The answer to a change is about this change, not about one that came right after it
+#[tokio::test(flavor = "multi_thread")]
+async fn test_answers_of_simultaneous_changes() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    seed_user(&get_app(context.clone())).await;
+    admin.ok("PUT", ANN, Some(json!({}))).await;
+    let share = format!("{OWNER}/collections/calendar/cal/shares/ann");
+    admin
+        .ok("PUT", &share, Some(json!({"access": "read"})))
+        .await;
+    for (uri, property, values) in [
+        (ANN, "enabled", [json!(true), json!(false)]),
+        (&share, "access", [json!("read"), json!("write")]),
+    ] {
+        let patch = async |value: &Value| {
+            for _ in 0..50 {
+                let answer = admin.ok("PATCH", uri, Some(json!({property: value}))).await;
+                assert_eq!(answer[property], *value);
+            }
+        };
+        let [first, second] = &values;
+        tokio::join!(patch(first), patch(second), patch(first), patch(second));
+    }
 }

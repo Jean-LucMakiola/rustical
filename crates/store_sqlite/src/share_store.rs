@@ -36,6 +36,13 @@ pub struct AuthoredObject {
     pub public: bool,
 }
 
+/// Whom to share with
+#[derive(Clone, Copy)]
+enum Sharee<'a> {
+    Id(&'a str),
+    IdOrEmail(&'a str),
+}
+
 impl SqliteShareStore {
     #[must_use]
     pub const fn new(db: SqlitePool, sender: Sender<CollectionOperation>) -> Self {
@@ -197,13 +204,19 @@ impl SqliteShareStore {
     /// Resolves a principal id or an e-mail address to a principal id.
     async fn resolve_sharee(
         tx: &mut Transaction<'_, Sqlite>,
-        input: &str,
+        sharee: Sharee<'_>,
     ) -> Result<String, Error> {
-        let input = input.trim();
+        let input = match sharee {
+            Sharee::Id(id) => id,
+            Sharee::IdOrEmail(input) => input.trim(),
+        };
         let by_id = sqlx::query_scalar!(r#"SELECT id FROM principals WHERE id = ?"#, input)
             .fetch_optional(&mut **tx)
             .await
             .map_err(crate::Error::from)?;
+        if matches!(sharee, Sharee::Id(_)) {
+            return by_id.ok_or_else(|| ShareRejection::UnknownSharee.into());
+        }
         let email = input.to_lowercase();
         let by_email = sqlx::query_scalar!(
             r#"SELECT principal FROM principal_emails WHERE email = ?"#,
@@ -335,16 +348,12 @@ impl SqliteShareStore {
         .map(AddressbookShare::try_from)
         .transpose()
     }
-}
 
-#[async_trait]
-impl ShareStore for SqliteShareStore {
-    #[instrument]
-    async fn share_calendar(
+    async fn share_calendar_impl(
         &self,
         owner: &str,
         cal_id: &str,
-        sharee: &str,
+        sharee: Sharee<'_>,
         access: Access,
         created_by: Option<&str>,
     ) -> Result<CalendarShare, Error> {
@@ -410,6 +419,107 @@ impl ShareStore for SqliteShareStore {
             .ok_or(Error::NotFound)?;
         tx.commit().await.map_err(crate::Error::from)?;
         Ok(share)
+    }
+
+    async fn share_addressbook_impl(
+        &self,
+        owner: &str,
+        addressbook_id: &str,
+        sharee: Sharee<'_>,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<AddressbookShare, Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+        let exists = sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM addressbooks WHERE (principal, id) = (?, ?) AND deleted_at IS NULL) AS "exists!: bool""#,
+            owner,
+            addressbook_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
+        if !exists {
+            return Err(Error::NotFound);
+        }
+        let sharee = Self::resolve_sharee(&mut tx, sharee).await?;
+        Self::check_sharee(&mut tx, owner, &sharee).await?;
+
+        let access_str = access.as_str();
+        if Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
+            .await?
+            .is_some()
+        {
+            sqlx::query!(
+                r#"UPDATE addressbook_shares SET access = ? WHERE (owner, addressbook_id, sharee) = (?, ?, ?)"#,
+                access_str,
+                owner,
+                addressbook_id,
+                sharee
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+        } else {
+            let name = Self::free_addressbook_name(
+                &mut tx,
+                &sharee,
+                &format!("{addressbook_id}_shared_by_{owner}"),
+            )
+            .await?;
+            sqlx::query!(
+                r#"INSERT INTO addressbook_shares (owner, addressbook_id, sharee, name, access, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?)"#,
+                owner,
+                addressbook_id,
+                sharee,
+                name,
+                access_str,
+                created_by
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+        }
+        let share = Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
+            .await?
+            .ok_or(Error::NotFound)?;
+        tx.commit().await.map_err(crate::Error::from)?;
+        Ok(share)
+    }
+}
+
+#[async_trait]
+impl ShareStore for SqliteShareStore {
+    #[instrument]
+    async fn share_calendar(
+        &self,
+        owner: &str,
+        cal_id: &str,
+        sharee: &str,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<CalendarShare, Error> {
+        let sharee = Sharee::IdOrEmail(sharee);
+        self.share_calendar_impl(owner, cal_id, sharee, access, created_by)
+            .await
+    }
+
+    #[instrument]
+    async fn share_calendar_with_id(
+        &self,
+        owner: &str,
+        cal_id: &str,
+        sharee: &str,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<CalendarShare, Error> {
+        let sharee = Sharee::Id(sharee);
+        self.share_calendar_impl(owner, cal_id, sharee, access, created_by)
+            .await
     }
 
     #[instrument]
@@ -611,66 +721,23 @@ impl ShareStore for SqliteShareStore {
         access: Access,
         created_by: Option<&str>,
     ) -> Result<AddressbookShare, Error> {
-        let mut tx = self
-            .db
-            .begin_with(BEGIN_IMMEDIATE)
+        let sharee = Sharee::IdOrEmail(sharee);
+        self.share_addressbook_impl(owner, addressbook_id, sharee, access, created_by)
             .await
-            .map_err(crate::Error::from)?;
-        let exists = sqlx::query_scalar!(
-            r#"SELECT EXISTS(SELECT 1 FROM addressbooks WHERE (principal, id) = (?, ?) AND deleted_at IS NULL) AS "exists!: bool""#,
-            owner,
-            addressbook_id
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
-        if !exists {
-            return Err(Error::NotFound);
-        }
-        let sharee = Self::resolve_sharee(&mut tx, sharee).await?;
-        Self::check_sharee(&mut tx, owner, &sharee).await?;
+    }
 
-        let access_str = access.as_str();
-        if Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
-            .await?
-            .is_some()
-        {
-            sqlx::query!(
-                r#"UPDATE addressbook_shares SET access = ? WHERE (owner, addressbook_id, sharee) = (?, ?, ?)"#,
-                access_str,
-                owner,
-                addressbook_id,
-                sharee
-            )
-            .execute(&mut *tx)
+    #[instrument]
+    async fn share_addressbook_with_id(
+        &self,
+        owner: &str,
+        addressbook_id: &str,
+        sharee: &str,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<AddressbookShare, Error> {
+        let sharee = Sharee::Id(sharee);
+        self.share_addressbook_impl(owner, addressbook_id, sharee, access, created_by)
             .await
-            .map_err(crate::Error::from)?;
-        } else {
-            let name = Self::free_addressbook_name(
-                &mut tx,
-                &sharee,
-                &format!("{addressbook_id}_shared_by_{owner}"),
-            )
-            .await?;
-            sqlx::query!(
-                r#"INSERT INTO addressbook_shares (owner, addressbook_id, sharee, name, access, created_by)
-                    VALUES (?, ?, ?, ?, ?, ?)"#,
-                owner,
-                addressbook_id,
-                sharee,
-                name,
-                access_str,
-                created_by
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::Error::from)?;
-        }
-        let share = Self::get_addressbook_share_impl(&mut tx, owner, addressbook_id, &sharee)
-            .await?
-            .ok_or(Error::NotFound)?;
-        tx.commit().await.map_err(crate::Error::from)?;
-        Ok(share)
     }
 
     #[instrument]

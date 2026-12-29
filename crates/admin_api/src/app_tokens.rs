@@ -6,6 +6,7 @@ use crate::{
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use http::{HeaderValue, StatusCode, header};
+use rustical_store::Error;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
@@ -79,7 +80,9 @@ pub async fn create(
         .await
     {
         Ok(created) => created,
-        Err(error) => return Err(state.write_error(&account, error).await),
+        // Deleted since the check above
+        Err(Error::NotFound) => return Err(ApiError::no_account()),
+        Err(error) => return Err(error.into()),
     };
     info!(?account, app_token = id, "admin API: app token created");
     Ok((

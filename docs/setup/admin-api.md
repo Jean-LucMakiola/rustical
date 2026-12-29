@@ -105,12 +105,13 @@ If the service does not know whether a request arrived, it can send it again:
 
 | Request | The second time |
 |---|---|
-| Create an account or a collection (`PUT`) | `200` instead of `201`, and nothing changes: neither the name nor whether the account is enabled |
+| Create an account or a collection (`PUT`) | `200` instead of `201`, and nothing changes, not even the name. `409` if what exists is something else: an account that is disabled instead of enabled, a calendar with other components |
 | Share (`PUT`), enable, disable, rename (`PATCH`) | The same again |
 | Delete, revoke, end a share (`DELETE`) | `404`: it is gone already |
 | Create an app token (`POST`) | **Another app token.** List them and revoke the one whose secret got lost |
 
-A change is completed even if the service closes the connection before the answer.
+Once RustiCal has read a request, it completes the change even if the service closes the connection
+before the answer.
 
 ### Accounts
 
@@ -141,12 +142,20 @@ can sign in to:
 Unlike in a [group of RustiCal](sharing.md) each member has their own access, reminders and private
 items. Take care that the id of such an account can never be the one of a user.
 
+### Ids
+
+Never use the id of a deleted account again for somebody else. A web session of the old account that
+is still open (at most two hours after its last use) would be valid for the new one. And an app that
+has synced a collection does not notice that the one with the same address is new: it keeps what
+was in the old one and can miss what is in the new one. The ids of an identity provider and random
+ids are safe.
+
 ## Log
 
 Every change is logged with what was done, the account and, where there is one, the collection, the
 other account and the id of the app token, at the level `info`. Refused requests without the right
-secret are logged at `warn`. Display names, names of app tokens and secrets
-are never logged.
+secret are logged at `warn`. Requests to the admin API never put display names, names of app tokens
+or secrets into the log.
 
 ```text
 INFO rustical_admin_api::shares: admin API: collection shared account="family-1" kind=Calendar collection="shared" sharee="alice" access="write"

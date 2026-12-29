@@ -409,6 +409,29 @@ impl CalendarWriteStore for SqliteAddressbookStore {
         Self::update_birthday_calendar_impl(&self.db, principal, &calendar).await
     }
 
+    #[instrument(skip(displayname))]
+    async fn rename_calendar(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), Error> {
+        let id = id.strip_prefix(BIRTHDAYS_PREFIX).ok_or(Error::NotFound)?;
+        let result = sqlx::query!(
+            r#"UPDATE birthday_calendars SET displayname = ? WHERE (principal, id) = (?, ?) AND deleted_at IS NULL"#,
+            displayname,
+            principal,
+            id
+        )
+        .execute(&self.db)
+        .await
+        .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
     #[instrument(skip(calendar))]
     async fn insert_calendar(&self, calendar: Calendar) -> Result<(), Error> {
         Self::insert_birthday_calendar_impl(&self.db, &calendar).await

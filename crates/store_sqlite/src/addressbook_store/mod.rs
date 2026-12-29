@@ -292,7 +292,7 @@ impl SqliteAddressbookStore {
         )
         .execute(executor)
         .await
-        .map_err(crate::Error::from)?;
+        .map_err(crate::Error::missing_principal)?;
         Ok(())
     }
 
@@ -645,6 +645,28 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
         assert_eq!(principal, &addressbook.principal);
         assert_eq!(id, &addressbook.id);
         Self::update_addressbook_impl(&self.db, principal, id, &addressbook).await
+    }
+
+    #[instrument(skip(displayname))]
+    async fn rename_addressbook(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), rustical_store::Error> {
+        let result = sqlx::query!(
+            r#"UPDATE addressbooks SET displayname = ? WHERE (principal, id) = (?, ?) AND deleted_at IS NULL"#,
+            displayname,
+            principal,
+            id
+        )
+        .execute(&self.db)
+        .await
+        .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(rustical_store::Error::NotFound);
+        }
+        Ok(())
     }
 
     #[instrument(skip(addressbook), fields(principal = addressbook.principal, id = addressbook.id))]

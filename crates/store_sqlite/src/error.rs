@@ -12,6 +12,19 @@ pub enum Error {
     IcalError(#[from] rustical_ical::Error),
 }
 
+impl Error {
+    /// For something new that belongs to a principal: the database only knows that a foreign key
+    /// is wrong if the principal does not exist
+    pub(crate) fn missing_principal(err: sqlx::Error) -> Self {
+        match err {
+            sqlx::Error::Database(err) if err.is_foreign_key_violation() => {
+                Self::StoreError(rustical_store::Error::NotFound)
+            }
+            err => err.into(),
+        }
+    }
+}
+
 impl From<sqlx::Error> for Error {
     fn from(value: sqlx::Error) -> Self {
         match value {

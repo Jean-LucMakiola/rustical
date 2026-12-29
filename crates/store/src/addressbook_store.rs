@@ -48,6 +48,13 @@ pub trait AddressbookWriteStore: Send + Sync + 'static {
         id: &str,
         addressbook: Addressbook,
     ) -> Result<(), Error>;
+    /// See `CalendarWriteStore::rename_calendar`
+    async fn rename_addressbook(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), Error>;
     async fn insert_addressbook(&self, addressbook: Addressbook) -> Result<(), Error>;
 
     async fn delete_addressbook(

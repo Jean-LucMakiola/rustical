@@ -147,6 +147,17 @@ impl CalendarWriteStore for CombinedCalendarStore {
             .await
     }
 
+    async fn rename_calendar(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), crate::Error> {
+        self.store_for_id(id)
+            .rename_calendar(principal, id, displayname)
+            .await
+    }
+
     async fn insert_calendar(&self, calendar: crate::Calendar) -> Result<(), crate::Error> {
         self.store_for_id(&calendar.id)
             .insert_calendar(calendar)

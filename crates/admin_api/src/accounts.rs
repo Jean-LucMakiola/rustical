@@ -57,15 +57,6 @@ impl AdminState {
             .await?
             .ok_or_else(ApiError::no_account)
     }
-
-    /// The error of a write for the account `id`. If the account was removed at the same time, the
-    /// database only reports a failed foreign key.
-    pub async fn write_error(&self, id: &str, error: Error) -> ApiError {
-        match self.account(id).await {
-            Ok(_) => error.into(),
-            Err(gone) => gone,
-        }
-    }
 }
 
 pub async fn get(
@@ -145,7 +136,11 @@ pub async fn update(
         "admin API: account {}",
         if enabled { "enabled" } else { "disabled" }
     );
-    Ok(axum::Json(state.account(&id).await?.into()))
+    Ok(axum::Json(Account {
+        // Somebody else may have changed it since
+        enabled,
+        ..state.account(&id).await?.into()
+    }))
 }
 
 pub async fn delete(

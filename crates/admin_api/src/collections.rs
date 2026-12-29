@@ -75,7 +75,7 @@ pub struct CollectionUpdate {
     displayname: String,
 }
 
-fn no_collection() -> ApiError {
+pub fn no_collection() -> ApiError {
     ApiError::new(
         ErrorCode::CollectionNotFound,
         "The account owns no such collection",
@@ -192,59 +192,56 @@ pub async fn create(
     }
 
     let push_topic = uuid::Uuid::new_v4().to_string();
-    let (collection, result) = match kind {
-        Kind::Calendar => {
-            let calendar = Calendar {
-                meta: CalendarMetadata {
-                    displayname: new.displayname,
-                    ..Default::default()
-                },
-                principal: account.clone(),
-                id: id.clone(),
-                push_topic,
-                components: components.clone(),
-                ..Default::default()
-            };
-            (
-                Collection::from(calendar.clone()),
-                state.calendars.insert_calendar(calendar).await,
-            )
-        }
-        Kind::Addressbook => {
-            let addressbook = Addressbook {
-                id: id.clone(),
-                principal: account.clone(),
-                displayname: new.displayname,
-                description: None,
-                deleted_at: None,
-                synctoken: 0,
-                push_topic,
-            };
-            (
-                Collection::from(addressbook.clone()),
-                state.addressbooks.insert_addressbook(addressbook).await,
-            )
-        }
+    let calendar = Calendar {
+        meta: CalendarMetadata {
+            displayname: new.displayname.clone(),
+            ..Default::default()
+        },
+        principal: account.clone(),
+        id: id.clone(),
+        push_topic: push_topic.clone(),
+        components: components.clone(),
+        ..Default::default()
     };
-    match result {
-        Ok(()) => {
-            info!(?account, ?kind, collection = ?id, "admin API: collection created");
-            Ok((StatusCode::CREATED, axum::Json(collection)))
+    let addressbook = Addressbook {
+        id: id.clone(),
+        principal: account.clone(),
+        displayname: new.displayname,
+        description: None,
+        deleted_at: None,
+        synctoken: 0,
+        push_topic,
+    };
+    // If it is deleted between the attempt and the look at what exists, again
+    for _ in 0..3 {
+        let result = match kind {
+            Kind::Calendar => state.calendars.insert_calendar(calendar.clone()).await,
+            Kind::Addressbook => {
+                let addressbook = addressbook.clone();
+                state.addressbooks.insert_addressbook(addressbook).await
+            }
+        };
+        match result {
+            Ok(()) => {
+                info!(?account, ?kind, collection = ?id, "admin API: collection created");
+                let collection = match kind {
+                    Kind::Calendar => calendar.into(),
+                    Kind::Addressbook => addressbook.into(),
+                };
+                return Ok((StatusCode::CREATED, axum::Json(collection)));
+            }
+            Err(Error::AlreadyExists) => {}
+            Err(Error::NotFound) => return Err(ApiError::no_account()),
+            Err(error) => return Err(error.into()),
         }
-        Err(Error::AlreadyExists) => state
-            .find_collection(&account, kind, &id)
-            .await?
-            .map_or_else(
-                || {
-                    Err(ApiError::new(
-                        ErrorCode::CollectionExists,
-                        "A collection shared with the account has this id",
-                    ))
-                },
-                |collection| existing(collection, &components),
-            ),
-        Err(error) => Err(state.write_error(&account, error).await),
+        if let Some(collection) = state.find_collection(&account, kind, &id).await? {
+            return existing(collection, &components);
+        }
     }
+    Err(ApiError::new(
+        ErrorCode::CollectionExists,
+        "A collection shared with the account has this id",
+    ))
 }
 
 pub async fn update(
@@ -253,35 +250,19 @@ pub async fn update(
     Json(CollectionUpdate { displayname }): Json<CollectionUpdate>,
 ) -> Result<axum::Json<Collection>> {
     check_name("The display name", &displayname)?;
-    state.check_collection(&account, kind, &id).await?;
-    let (collection, result) = match kind {
+    state.account(&account).await?;
+    let result = match kind {
         Kind::Calendar => {
-            let mut calendar = state
-                .calendar(&account, &id)
-                .await?
-                .ok_or_else(no_collection)?;
-            calendar.meta.displayname = Some(displayname);
-            (
-                Collection::from(calendar.clone()),
-                state
-                    .calendars
-                    .update_calendar(&account, &id, calendar)
-                    .await,
-            )
+            state
+                .calendars
+                .rename_calendar(&account, &id, &displayname)
+                .await
         }
         Kind::Addressbook => {
-            let mut addressbook = state
-                .addressbook(&account, &id)
-                .await?
-                .ok_or_else(no_collection)?;
-            addressbook.displayname = Some(displayname);
-            (
-                Collection::from(addressbook.clone()),
-                state
-                    .addressbooks
-                    .update_addressbook(&account, &id, addressbook)
-                    .await,
-            )
+            state
+                .addressbooks
+                .rename_addressbook(&account, &id, &displayname)
+                .await
         }
     };
     match result {
@@ -290,5 +271,9 @@ pub async fn update(
         Err(error) => return Err(error.into()),
     }
     info!(?account, ?kind, collection = ?id, "admin API: collection renamed");
-    Ok(axum::Json(collection))
+    state
+        .find_collection(&account, kind, &id)
+        .await?
+        .map(axum::Json)
+        .ok_or_else(no_collection)
 }

@@ -1,6 +1,6 @@
 use crate::{
     AdminState,
-    collections::Kind,
+    collections::{Kind, no_collection},
     error::{ApiError, ErrorCode, Result},
     extract::{Json, Path},
 };
@@ -113,23 +113,16 @@ pub async fn share(
     Json(access): Json<ShareAccess>,
 ) -> Result<axum::Json<Share>> {
     state.check_collection(&account, kind, &id).await?;
-    // The store also takes an e-mail address and ignores spaces. Here it has to be the id
-    if sharee != sharee.trim() || state.principals.get_principal(&sharee).await?.is_none() {
-        return Err(ApiError::new(
-            ErrorCode::ShareeNotFound,
-            "There is no account to share with that has this id",
-        ));
-    }
     let access = Access::from(access);
     let result = match kind {
         Kind::Calendar => state
             .shares
-            .share_calendar(&account, &id, &sharee, access, None)
+            .share_calendar_with_id(&account, &id, &sharee, access, None)
             .await
             .map(Share::from),
         Kind::Addressbook => state
             .shares
-            .share_addressbook(&account, &id, &sharee, access, None)
+            .share_addressbook_with_id(&account, &id, &sharee, access, None)
             .await
             .map(Share::from),
     };
@@ -138,7 +131,7 @@ pub async fn share(
         // Gone since the check above
         Err(Error::NotFound) => {
             state.check_collection(&account, kind, &id).await?;
-            return Err(ApiError::internal(&Error::NotFound));
+            return Err(no_collection());
         }
         Err(error) => return Err(error.into()),
     };
@@ -184,7 +177,8 @@ pub async fn update(
         .await?
         .into_iter()
         .find(|share| share.sharee == sharee)
-        .map(axum::Json)
+        // Somebody else may have changed it since
+        .map(|share| axum::Json(Share { access, ..share }))
         .ok_or_else(no_share)
 }
 

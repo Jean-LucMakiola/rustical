@@ -116,7 +116,7 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
     }
 
     /// Creates an app token. Returns its identifier and the secret, which is not stored and
-    /// cannot be read again.
+    /// cannot be read again, or [`Error::NotFound`] for no such principal.
     async fn create_app_token(
         &self,
         user_id: &str,

@@ -373,7 +373,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         )
         .execute(&self.db)
         .await
-        .map_err(crate::Error::from)?;
+        .map_err(crate::Error::missing_principal)?;
         Ok(id)
     }
 

@@ -96,6 +96,81 @@ async fn test_concurrent_insert_principal(
     assert_eq!(principal.displayname, Some(created[0].to_string()));
 }
 
+/// Also birthday calendars, and nothing in the trash bin
+#[rstest]
+#[tokio::test]
+async fn test_rename(
+    #[from(test_store_context)]
+    #[future]
+    context: TestStoreContext,
+) {
+    use rustical_store::{
+        AddressbookReadStore, AddressbookWriteStore, CalendarReadStore, CalendarWriteStore,
+    };
+    let TestStoreContext {
+        db,
+        addr_store,
+        cal_store,
+        ..
+    } = context.await;
+    sqlx::raw_sql(
+        "INSERT INTO calendars (principal, id, push_topic, comp_event, comp_todo, comp_journal)
+            VALUES ('user', 'cal', 'a', TRUE, FALSE, FALSE);
+        INSERT INTO addressbooks (principal, id, push_topic) VALUES ('user', 'book', 'b');
+        INSERT INTO birthday_calendars (principal, id, push_topic) VALUES ('user', 'book', 'c');",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let birthdays = "_birthdays_book";
+    let rename = async || {
+        [
+            cal_store.rename_calendar("user", "cal", "New").await,
+            addr_store.rename_calendar("user", birthdays, "New").await,
+            addr_store.rename_addressbook("user", "book", "New").await,
+        ]
+    };
+    assert!(rename().await.iter().all(Result::is_ok));
+    let names = [
+        cal_store
+            .get_calendar("user", "cal", false)
+            .await
+            .unwrap()
+            .meta
+            .displayname,
+        addr_store
+            .get_calendar("user", birthdays, false)
+            .await
+            .unwrap()
+            .meta
+            .displayname,
+        addr_store
+            .get_addressbook("user", "book", false)
+            .await
+            .unwrap()
+            .displayname,
+    ];
+    assert_eq!(
+        names,
+        [const { Some("New") }; 3].map(|name| name.map(str::to_owned))
+    );
+    cal_store
+        .delete_calendar("user", "cal", true)
+        .await
+        .unwrap();
+    addr_store
+        .delete_calendar("user", birthdays, true)
+        .await
+        .unwrap();
+    addr_store
+        .delete_addressbook("user", "book", true)
+        .await
+        .unwrap();
+    for result in rename().await {
+        assert!(matches!(result, Err(rustical_store::Error::NotFound)));
+    }
+}
+
 #[rstest]
 #[tokio::test]
 async fn test_invalid_principal_id(

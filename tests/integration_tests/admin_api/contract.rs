@@ -1,9 +1,8 @@
 //! `openapi.json` describes exactly what the admin API does.
 use super::{Admin, spec::Spec};
-use crate::integration_tests::access::add_principal;
 use http::StatusCode;
 use rustical_admin_api::ErrorCode;
-use rustical_store::{Calendar, CalendarWriteStore, auth::PrincipalType};
+use rustical_store::{Calendar, CalendarWriteStore};
 use rustical_store_sqlite::tests::test_store_context;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -184,20 +183,6 @@ async fn test_every_answer() {
         &format!("{cal}/shares/ann"),
         read(),
         (409, "not_shareable"),
-    )
-    .await;
-    add_principal(&context, "ben@example.com", PrincipalType::Individual, None).await;
-    sqlx::query(
-        "INSERT INTO principal_emails (email, principal) VALUES ('ben@example.com', 'ben')",
-    )
-    .execute(&context.db)
-    .await
-    .unwrap();
-    expect(
-        "PUT",
-        &format!("{cal}/shares/ben@example.com"),
-        read(),
-        (409, "sharee_ambiguous"),
     )
     .await;
     context

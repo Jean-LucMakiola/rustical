@@ -344,7 +344,7 @@
           "accounts"
         ],
         "summary": "Delete an account for good",
-        "description": "Deletes the account with its app tokens and the shares it received. If it owns collections, also in the trash bin, nothing is deleted and the answer is `account_owns_collections`, unless `delete_collections` is true: then they are deleted with all their content and shares. Either everything is deleted or nothing.",
+        "description": "Deletes the account with its app tokens and the shares it received. If it owns collections, also in the trash bin, nothing is deleted and the answer is `account_owns_collections`, unless `delete_collections` is true: then they are deleted with all their content and shares. Either everything is deleted or nothing. What the account added to collections of others stays there, except what was private. Do not use the id again for somebody else: a web session of the deleted account that is still open would be valid for the new one, and apps that synced its collections would not notice that these are new ones.",
         "parameters": [
           {
             "name": "delete_collections",
@@ -1141,7 +1141,7 @@
           "shares"
         ],
         "summary": "Share a collection with one account, or change how",
-        "description": "Safe to repeat. The sharee has to be the id of an account, not an e-mail address. A calendar subscription cannot be shared, and nothing with its owner or a member of an owning group (`not_shareable`). `sharee_ambiguous` means that the id is also the e-mail address of another account.",
+        "description": "Safe to repeat. The sharee has to be the id of an account, not an e-mail address. A calendar subscription cannot be shared, and nothing with its owner or a member of an owning group (`not_shareable`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -1205,10 +1205,9 @@
             }
           },
           "409": {
-            "description": "`not_shareable` or `sharee_ambiguous`",
+            "description": "`not_shareable`",
             "x-error-codes": [
-              "not_shareable",
-              "sharee_ambiguous"
+              "not_shareable"
             ],
             "content": {
               "application/json": {
@@ -1265,7 +1264,7 @@
           "shares"
         ],
         "summary": "Change the access of a share that exists",
-        "description": "Unlike `putShare` this never shares again what the sharee has removed in the meantime.",
+        "description": "Unlike `putShare` this never shares again what the sharee has removed in the meantime, which they do by deleting the collection in their app.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1375,7 +1374,7 @@
           "shares"
         ],
         "summary": "End a share",
-        "description": "The sharee loses access and their own settings for it at once, such as name, colour and reminders. The content stays with the owner.",
+        "description": "The sharee loses access and their own settings for it at once, such as name, colour and reminders. The content stays with the owner. What the sharee marked as private stays hidden, and is there again for them if the collection is shared with them again.",
         "responses": {
           "204": {
             "description": "The collection is not shared with this account any more"
@@ -1752,7 +1751,7 @@
           },
           "collection": {
             "type": "string",
-            "description": "Id of the collection in the home of the sharee, which can differ from the one at its owner"
+            "description": "Id of the collection in the home of the sharee, which differs from the one at its owner. Apps find it by themselves, at `/caldav/principal/{sharee}/{collection}/` or `/carddav/principal/{sharee}/{collection}/`"
           },
           "created_at": {
             "type": "string",
@@ -1792,7 +1791,6 @@
           "account_owns_collections",
           "collection_exists",
           "not_shareable",
-          "sharee_ambiguous",
           "body_too_large",
           "unsupported_media_type",
           "internal"

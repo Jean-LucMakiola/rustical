@@ -177,6 +177,15 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
         access: Access,
         created_by: Option<&str>,
     ) -> Result<CalendarShare, Error>;
+    /// As [`Self::share_calendar`], but `sharee` can only be the id of a principal
+    async fn share_calendar_with_id(
+        &self,
+        owner: &str,
+        cal_id: &str,
+        sharee: &str,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<CalendarShare, Error>;
     async fn unshare_calendar(&self, owner: &str, cal_id: &str, sharee: &str) -> Result<(), Error>;
     /// Changes the access of the existing share of `(owner, cal_id)` with the principal
     /// `sharee`. Never creates a share: [`Error::NotFound`] if there is none (for example
@@ -211,6 +220,15 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
     /// Shares an addressbook with `sharee` (a principal id or an e-mail address).
     /// Sharing again with the same principal changes only the access.
     async fn share_addressbook(
+        &self,
+        owner: &str,
+        addressbook_id: &str,
+        sharee: &str,
+        access: Access,
+        created_by: Option<&str>,
+    ) -> Result<AddressbookShare, Error>;
+    /// As [`Self::share_addressbook`], but `sharee` can only be the id of a principal
+    async fn share_addressbook_with_id(
         &self,
         owner: &str,
         addressbook_id: &str,

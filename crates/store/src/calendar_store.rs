@@ -69,6 +69,14 @@ pub trait CalendarWriteStore: Send + Sync + 'static {
         id: &str,
         calendar: Calendar,
     ) -> Result<(), Error>;
+    /// Changes only the display name, so that it does not undo another change at the same moment.
+    /// Returns [`Error::NotFound`] for a calendar in the trash bin.
+    async fn rename_calendar(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), Error>;
     async fn insert_calendar(&self, calendar: Calendar) -> Result<(), Error>;
     async fn delete_calendar(
         &self,

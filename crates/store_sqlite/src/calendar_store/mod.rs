@@ -448,7 +448,7 @@ impl SqliteCalendarStore {
             comp_event, comp_todo, comp_journal
         )
         .execute(executor)
-        .await.map_err(crate::Error::from)?;
+        .await.map_err(crate::Error::missing_principal)?;
 
         Ok(())
     }
@@ -1031,6 +1031,28 @@ impl CalendarWriteStore for SqliteCalendarStore {
         calendar: Calendar,
     ) -> Result<(), Error> {
         Self::update_calendar_impl(&self.db, principal, id, calendar).await
+    }
+
+    #[instrument(skip(displayname))]
+    async fn rename_calendar(
+        &self,
+        principal: &str,
+        id: &str,
+        displayname: &str,
+    ) -> Result<(), Error> {
+        let result = sqlx::query!(
+            r#"UPDATE calendars SET displayname = ? WHERE (principal, id) = (?, ?) AND deleted_at IS NULL"#,
+            displayname,
+            principal,
+            id
+        )
+        .execute(&self.db)
+        .await
+        .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
     }
 
     // Does not actually delete the calendar but just disables it
