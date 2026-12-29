@@ -171,6 +171,8 @@ async fn test_push_register_refused(
         (Some(ALLOWED), "http://push.example.com/secret", PUSH_NOT_AVAILABLE),
         (Some(ALLOWED), "not a url", INVALID_SUBSCRIPTION),
         (None, "not a url", INVALID_SUBSCRIPTION),
+        (Some(ALLOWED), "\n  https://push.example.com/secret\n", INVALID_SUBSCRIPTION),
+        (Some(ALLOWED), "blob:https://push.example.com/secret", INVALID_SUBSCRIPTION),
     )]
     (allowed, push_resource, precondition): (Option<&str>, &str, &str),
 ) {

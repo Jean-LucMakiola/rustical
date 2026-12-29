@@ -26,6 +26,12 @@ impl AllowedPushServers {
     /// Checks the push resource of a client that wants to register a subscription
     pub fn check_registration(&self, push_resource: &str) -> Result<(), PushPrecondition> {
         let url = Url::parse(push_resource).map_err(|_| PushPrecondition::InvalidSubscription)?;
+        // Sending only supports HTTP and parses the push resource as a `http::Uri`, which is
+        // stricter than `Url`: that one for example ignores surrounding whitespace
+        if !matches!(url.scheme(), "http" | "https") || push_resource.parse::<http::Uri>().is_err()
+        {
+            return Err(PushPrecondition::InvalidSubscription);
+        }
         if self.allows(&url) {
             Ok(())
         } else {
@@ -98,11 +104,21 @@ mod tests {
             AllowedPushServers::default(),
             allow(&["https://push.example.com"]),
         ] {
-            for push_resource in ["", "not a url", "/secret", "https://"] {
+            for push_resource in [
+                "",
+                "not a url",
+                "/secret",
+                "https://",
+                // Valid for `Url` and with an allowed origin, but nothing could be sent there
+                "\n    https://push.example.com/secret\n",
+                "https://push.example.com\\secret",
+                "blob:https://push.example.com/secret",
+                "mailto:user@push.example.com",
+            ] {
                 assert_eq!(
                     allowed.check_registration(push_resource),
                     Err(PushPrecondition::InvalidSubscription),
-                    "{push_resource}"
+                    "{push_resource:?}"
                 );
             }
         }
