@@ -59,6 +59,43 @@ pub async fn test_store_context() -> TestStoreContext {
     }
 }
 
+/// Of simultaneous attempts to create a principal one wins, the others change nothing
+#[rstest]
+#[tokio::test]
+async fn test_concurrent_insert_principal(
+    #[from(test_store_context)]
+    #[future]
+    context: TestStoreContext,
+) {
+    let principal_store = context.await.principal_store;
+    let insert = |n: usize| {
+        let principal_store = principal_store.clone();
+        async move {
+            let principal = Principal {
+                id: "new".to_owned(),
+                displayname: Some(n.to_string()),
+                principal_type: PrincipalType::Individual,
+                password: None,
+                memberships: vec![],
+                disabled: false,
+            };
+            (n, principal_store.insert_principal(principal, false).await)
+        }
+    };
+    let tasks: Vec<_> = (0..20).map(|n| tokio::spawn(insert(n))).collect();
+    let mut created = vec![];
+    for task in tasks {
+        match task.await.unwrap() {
+            (n, Ok(())) => created.push(n),
+            (_, Err(rustical_store::Error::AlreadyExists)) => {}
+            (_, Err(err)) => panic!("{err}"),
+        }
+    }
+    assert_eq!(created.len(), 1);
+    let principal = principal_store.get_principal("new").await.unwrap().unwrap();
+    assert_eq!(principal.displayname, Some(created[0].to_string()));
+}
+
 #[rstest]
 #[tokio::test]
 async fn test_invalid_principal_id(

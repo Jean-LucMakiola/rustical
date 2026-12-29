@@ -177,29 +177,30 @@ impl AuthenticationProvider for SqlitePrincipalStore {
             return Err(rustical_store::Error::InvalidPrincipalId);
         }
 
-        // Would be cleaner to put this into a transaction but for now it will be fine
-        if !overwrite && self.get_principal(&user.id).await?.is_some() {
-            return Err(Error::AlreadyExists);
-        }
         let principal_type = user.principal_type.as_str();
         let password = user.password.map(Secret::into_inner);
-        sqlx::query!(
+        let result = sqlx::query!(
             r#"
             INSERT INTO principals
             (id, displayname, principal_type, password_hash, disabled) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 (displayname, principal_type, password_hash)
                 = (excluded.displayname, excluded.principal_type, excluded.password_hash)
+                WHERE ?
         "#,
             user.id,
             user.displayname,
             principal_type,
             password,
-            user.disabled
+            user.disabled,
+            overwrite
         )
         .execute(&self.db)
         .await
         .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::AlreadyExists);
+        }
         Ok(())
     }
 
