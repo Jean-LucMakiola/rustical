@@ -1,6 +1,7 @@
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+use crate::admin_api::AdminApi;
 use crate::config::{Config, HttpBindConfig};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use app::make_app;
 use axum::ServiceExt;
 use axum::extract::Request;
@@ -18,8 +19,6 @@ use rustical_store_sqlite::SqlitePrincipalStore;
 use rustical_store_sqlite::SqliteShareStore;
 use rustical_store_sqlite::{SqliteDavPushStore, create_db_pool};
 use setup_tracing::setup_tracing;
-use std::fs;
-use std::os::unix::fs::FileTypeExt;
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::Receiver;
@@ -27,6 +26,7 @@ use tower::Layer;
 use tower_http::normalize_path::NormalizePathLayer;
 use tracing::{info, warn};
 
+mod admin_api;
 pub mod app;
 mod commands;
 mod tasks;
@@ -134,6 +134,10 @@ pub async fn cmd_serve(
         setup_tracing(&config.tracing);
     }
 
+    let bind_config = config.http.bind_config()?;
+    // Before anything else: do not touch the data if the server refuses to start
+    let admin_api = AdminApi::from_config(config.admin_api.as_ref(), &bind_config)?;
+
     let (addr_store, cal_store, dav_push_store, principal_store, share_store, update_recv) =
         get_data_stores(!args.no_migrations, &config.data_store).await?;
 
@@ -164,7 +168,7 @@ pub async fn cmd_serve(
         dav_push_store.clone(),
         allowed_push_servers,
         principal_store.clone(),
-        share_store,
+        share_store.clone(),
         config.frontend.clone(),
         config.oidc.clone(),
         config.caldav,
@@ -186,7 +190,14 @@ pub async fn cmd_serve(
         ));
     }
 
-    let bind_config = config.http.bind_config()?;
+    let admin_task = match admin_api {
+        Some(admin_api) => Some(
+            admin_api
+                .serve(principal_store, cal_store, addr_store, share_store)
+                .await?,
+        ),
+        None => None,
+    };
     let serve_task = match bind_config {
         HttpBindConfig::Tcp(address) => {
             let listener = provided_listeners
@@ -209,20 +220,7 @@ pub async fn cmd_serve(
             let listener = if let Some(listener) = provided_listeners.unix_tokio(path.as_path()) {
                 listener?
             } else {
-                if path.exists() {
-                    let metadata = fs::metadata(&path)?;
-                    if metadata.file_type().is_socket() {
-                        // Only remove existing file if it's a socket
-                        fs::remove_file(&path)?;
-                    } else {
-                        return Err(anyhow!(
-                            "Path {path} exists and is not a socket",
-                            path = path.display()
-                        ));
-                    }
-                }
-
-                tokio::net::UnixListener::bind(&path)?
+                admin_api::bind_unix(&path)?
             };
 
             tokio::spawn(async move {
@@ -239,6 +237,9 @@ pub async fn cmd_serve(
     };
 
     serve_task.await?;
+    if let Some(admin_task) = admin_task {
+        admin_task.await?;
+    }
 
     Ok(())
 }

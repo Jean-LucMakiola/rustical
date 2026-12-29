@@ -43,6 +43,7 @@ rustical_frontend = { path = "./crates/frontend/" }
 rustical_xml = { path = "./crates/xml/" }
 rustical_oidc = { path = "./crates/oidc/" }
 rustical_ical = { path = "./crates/ical/" }
+rustical_admin_api = { path = "./crates/admin_api/" }
 
 base64ct = "1.8"
 pbkdf2 = { version = "0.13", features = ["phc"] }
@@ -60,6 +61,7 @@ regex = "1.13"
 rstest = "0.29"
 rstest_reuse = "0.7"
 sha2 = "0.11"
+subtle = "2.6"
 tokio = { version = "1.54", features = [
   "net",
   "tracing",
@@ -153,6 +155,7 @@ rustical_store_sqlite.workspace = true
 rustical_caldav.workspace = true
 rustical_carddav.workspace = true
 rustical_frontend.workspace = true
+rustical_admin_api.workspace = true
 caldata.workspace = true
 toml.workspace = true
 serde.workspace = true

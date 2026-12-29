@@ -3629,6 +3629,7 @@ dependencies = [
  "rpassword",
  "rsa",
  "rstest",
+ "rustical_admin_api",
  "rustical_caldav",
  "rustical_carddav",
  "rustical_dav",
@@ -3651,6 +3652,24 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "rustical_admin_api"
+version = "0.20.3"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "http",
+ "rustical_ical",
+ "rustical_store",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

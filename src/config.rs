@@ -1,7 +1,7 @@
 use core::num::NonZeroU32;
 use std::{path::PathBuf, str::FromStr};
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use reqwest::Url;
 use rustical_caldav::CalDavConfig;
 use rustical_frontend::FrontendConfig;
@@ -254,6 +254,25 @@ pub struct MaintenanceConfig {
     pub trash_retention_days: Option<NonZeroU32>,
 }
 
+/// A listener for the service that manages accounts, app tokens, collections and shares.
+///
+/// Must never be reachable from outside.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminApiConfig {
+    /// Same syntax as `http.bind`, preferably a Unix socket
+    pub bind: String,
+    /// File with the secret that callers have to send
+    pub secret_file: PathBuf,
+}
+
+impl AdminApiConfig {
+    #[allow(clippy::missing_errors_doc)]
+    pub fn bind_config(&self) -> anyhow::Result<HttpBindConfig> {
+        HttpBindConfig::from_str(&self.bind).context("admin_api.bind")
+    }
+}
+
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -274,4 +293,7 @@ pub struct Config {
     pub caldav: CalDavConfig,
     #[serde(default)]
     pub maintenance: MaintenanceConfig,
+    /// Off without this section
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_api: Option<AdminApiConfig>,
 }

@@ -78,6 +78,7 @@ async fn test_ping(
 }
 
 mod access;
+mod admin_api;
 mod caldav;
 mod carddav;
 mod disabled;

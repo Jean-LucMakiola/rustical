@@ -38,6 +38,7 @@ pub fn cmd_gen_config(_args: GenConfigArgs) -> anyhow::Result<()> {
         dav_push: DavPushConfig::default(),
         nextcloud_login: NextcloudLoginConfig::default(),
         maintenance: MaintenanceConfig::default(),
+        admin_api: None,
     };
     let generated_config = toml::to_string(&config)?;
     println!("{generated_config}");

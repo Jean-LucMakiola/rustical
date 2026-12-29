@@ -1,0 +1,1819 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "RustiCal admin API",
+    "version": "1",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "url": "https://www.gnu.org/licenses/agpl-3.0.html"
+    },
+    "description": "Manages accounts, their app tokens, collections and shares, for a service that runs next to RustiCal. Off by default, and never part of the public port: it has a listener of its own. No operation returns or accepts events, tasks or contacts.\n\nEvery answer that is not a success has the body `Error`. Its `code` is stable, its `message` is for people and may change. A path that does not exist gives 404 `no_such_route`, a method that a path does not have 405 `method_not_allowed`. Without the right secret every request gives 401 `unauthorized`, whatever its path.\n\nThe parts of a path have to be percent-encoded. Unknown properties in a request are an error."
+  },
+  "servers": [
+    {
+      "url": "http://localhost",
+      "description": "The Unix socket or the address from `admin_api.bind`"
+    }
+  ],
+  "security": [
+    {
+      "secret": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "accounts"
+    },
+    {
+      "name": "app-tokens"
+    },
+    {
+      "name": "collections"
+    },
+    {
+      "name": "shares"
+    }
+  ],
+  "paths": {
+    "/v1/accounts/{account}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        }
+      ],
+      "get": {
+        "operationId": "getAccount",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Read an account",
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "createAccount",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Create an account, unless it exists",
+        "description": "Safe to repeat: an account that exists is returned as it is, whatever its display name. If `enabled` is given and differs from the account that exists, the answer is `account_exists` and nothing changes, use `updateAccount` for that. New ids must not contain `:`, `$`, `/` or control characters, not have spaces around them, not be `.` or `..` and have at most 255 bytes. An account has no password; its user signs in through OIDC or with an app token. For an account that nobody should ever sign in to, such as one that owns the collections of a family, use `enabled: false`: its collections can be managed and shared all the same.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account existed already and is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The account was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`account_exists`",
+            "x-error-codes": [
+              "account_exists"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAccount",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Enable or disable an account",
+        "description": "Disabling takes effect with the next request of the user: signing in, open web sessions and app tokens are refused. Nothing is deleted, so enabling the account brings all of it back. Shares stay as they are in both directions: others keep access to the collections of the account.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAccount",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Delete an account for good",
+        "description": "Deletes the account with its app tokens and the shares it received. If it owns collections, also in the trash bin, nothing is deleted and the answer is `account_owns_collections`, unless `delete_collections` is true: then they are deleted with all their content and shares. Either everything is deleted or nothing.",
+        "parameters": [
+          {
+            "name": "delete_collections",
+            "in": "query",
+            "description": "Also delete the collections the account owns, for everybody they are shared with",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The account is gone"
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`account_owns_collections`",
+            "x-error-codes": [
+              "account_owns_collections"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/app-tokens": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        }
+      ],
+      "get": {
+        "operationId": "listAppTokens",
+        "tags": [
+          "app-tokens"
+        ],
+        "summary": "List the app tokens of an account",
+        "description": "Never contains their secrets.",
+        "responses": {
+          "200": {
+            "description": "The app tokens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTokenList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAppToken",
+        "tags": [
+          "app-tokens"
+        ],
+        "summary": "Create an app token",
+        "description": "An app token is the password with which an app of the user connects, together with the id of the account as user name. Not safe to repeat: every call creates another one. The secret is in this answer only.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAppToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAppToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`account_disabled`",
+            "x-error-codes": [
+              "account_disabled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/app-tokens/{token}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        },
+        {
+          "$ref": "#/components/parameters/AppTokenId"
+        }
+      ],
+      "delete": {
+        "operationId": "revokeAppToken",
+        "tags": [
+          "app-tokens"
+        ],
+        "summary": "Revoke an app token",
+        "responses": {
+          "204": {
+            "description": "The app token does not work any more"
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `app_token_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "app_token_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/collections": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        }
+      ],
+      "get": {
+        "operationId": "listCollections",
+        "tags": [
+          "collections"
+        ],
+        "summary": "List the collections an account owns",
+        "description": "Calendars and addressbooks, a task list is a calendar with only the component `VTODO`. Without those that others share with the account, those in the trash bin and the birthday calendars, and without any content.",
+        "responses": {
+          "200": {
+            "description": "The collections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/collections/{kind}/{collection}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        },
+        {
+          "$ref": "#/components/parameters/Kind"
+        },
+        {
+          "$ref": "#/components/parameters/CollectionId"
+        }
+      ],
+      "put": {
+        "operationId": "createCollection",
+        "tags": [
+          "collections"
+        ],
+        "summary": "Create a collection, unless it exists",
+        "description": "Safe to repeat: a collection that exists with the same components is returned as it is, whatever its display name. New ids follow the same rules as those of accounts, except that `:` and `$` are allowed. Ids of birthday calendars, which start with `_birthdays_`, cannot be used. Also works for a disabled account.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCollection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The collection existed already and is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The collection was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found`",
+            "x-error-codes": [
+              "account_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`collection_exists`",
+            "x-error-codes": [
+              "collection_exists"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateCollection",
+        "tags": [
+          "collections"
+        ],
+        "summary": "Rename a collection",
+        "description": "Changes the display name for the owner and for everybody it is shared with who has not chosen a name of their own. The id stays.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The collection after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `collection_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "collection_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/collections/{kind}/{collection}/shares": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        },
+        {
+          "$ref": "#/components/parameters/Kind"
+        },
+        {
+          "$ref": "#/components/parameters/CollectionId"
+        }
+      ],
+      "get": {
+        "operationId": "listShares",
+        "tags": [
+          "shares"
+        ],
+        "summary": "List with whom a collection is shared",
+        "responses": {
+          "200": {
+            "description": "The shares",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `collection_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "collection_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account}/collections/{kind}/{collection}/shares/{sharee}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AccountId"
+        },
+        {
+          "$ref": "#/components/parameters/Kind"
+        },
+        {
+          "$ref": "#/components/parameters/CollectionId"
+        },
+        {
+          "$ref": "#/components/parameters/ShareeId"
+        }
+      ],
+      "put": {
+        "operationId": "putShare",
+        "tags": [
+          "shares"
+        ],
+        "summary": "Share a collection with one account, or change how",
+        "description": "Safe to repeat. The sharee has to be the id of an account, not an e-mail address. A calendar subscription cannot be shared, and nothing with its owner or a member of an owning group (`not_shareable`). `sharee_ambiguous` means that the id is also the e-mail address of another account.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The share",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Share"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `collection_not_found` or `sharee_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "collection_not_found",
+              "sharee_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_shareable` or `sharee_ambiguous`",
+            "x-error-codes": [
+              "not_shareable",
+              "sharee_ambiguous"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateShare",
+        "tags": [
+          "shares"
+        ],
+        "summary": "Change the access of a share that exists",
+        "description": "Unlike `putShare` this never shares again what the sharee has removed in the meantime.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The share after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Share"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `collection_not_found` or `share_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "collection_not_found",
+              "share_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`body_too_large`",
+            "x-error-codes": [
+              "body_too_large"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`",
+            "x-error-codes": [
+              "unsupported_media_type"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "endShare",
+        "tags": [
+          "shares"
+        ],
+        "summary": "End a share",
+        "description": "The sharee loses access and their own settings for it at once, such as name, colour and reminders. The content stays with the owner.",
+        "responses": {
+          "204": {
+            "description": "The collection is not shared with this account any more"
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "x-error-codes": [
+              "unauthorized"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`account_not_found` or `collection_not_found` or `share_not_found`",
+            "x-error-codes": [
+              "account_not_found",
+              "collection_not_found",
+              "share_not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`",
+            "x-error-codes": [
+              "internal"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "secret": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The secret from the file in `admin_api.secret_file`"
+      }
+    },
+    "parameters": {
+      "AccountId": {
+        "name": "account",
+        "in": "path",
+        "required": true,
+        "description": "Id of the account, for a signed-in user what OIDC calls them (`claim_userid`)",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "AppTokenId": {
+        "name": "token",
+        "in": "path",
+        "required": true,
+        "description": "Id of the app token, not its secret",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Kind": {
+        "name": "kind",
+        "in": "path",
+        "required": true,
+        "description": "A calendar and an addressbook of one account can have the same id",
+        "schema": {
+          "$ref": "#/components/schemas/CollectionKind"
+        }
+      },
+      "CollectionId": {
+        "name": "collection",
+        "in": "path",
+        "required": true,
+        "description": "Id of the collection at its owner",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ShareeId": {
+        "name": "sharee",
+        "in": "path",
+        "required": true,
+        "description": "Id of the account the collection is shared with",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "Account": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayname": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the account can be used to sign in and sync"
+          }
+        }
+      },
+      "NewAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "displayname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Name for people. At most 255 bytes, no control characters, not only spaces"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the account can be used to sign in and sync, true if left out"
+          }
+        }
+      },
+      "AccountUpdate": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppToken": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Missing if it was never used. Up to an hour old"
+          }
+        }
+      },
+      "AppTokenList": {
+        "type": "object",
+        "required": [
+          "app_tokens"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "app_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppToken"
+            }
+          }
+        }
+      },
+      "NewAppToken": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "What the user recognises the device by. At most 255 bytes, no control characters, not only spaces"
+          }
+        }
+      },
+      "CreatedAppToken": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "secret"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The password for the app. Cannot be read again"
+          }
+        }
+      },
+      "CollectionKind": {
+        "type": "string",
+        "enum": [
+          "calendar",
+          "addressbook"
+        ]
+      },
+      "Component": {
+        "type": "string",
+        "description": "What a calendar can contain: events, tasks, journal entries",
+        "enum": [
+          "VEVENT",
+          "VTODO",
+          "VJOURNAL"
+        ]
+      },
+      "Collection": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "components",
+          "shareable"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CollectionKind"
+          },
+          "id": {
+            "type": "string"
+          },
+          "displayname": {
+            "type": "string"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Component"
+            },
+            "description": "Empty for an addressbook"
+          },
+          "shareable": {
+            "type": "boolean",
+            "description": "False for a calendar subscription"
+          }
+        }
+      },
+      "CollectionList": {
+        "type": "object",
+        "required": [
+          "collections"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Collection"
+            }
+          }
+        }
+      },
+      "NewCollection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "displayname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Name for people. At most 255 bytes, no control characters, not only spaces"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Component"
+            },
+            "description": "Required for a calendar, only `VTODO` makes a task list. Has to be left out or empty for an addressbook"
+          }
+        }
+      },
+      "CollectionUpdate": {
+        "type": "object",
+        "required": [
+          "displayname"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "displayname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Name for people. At most 255 bytes, no control characters, not only spaces"
+          }
+        }
+      },
+      "AccessLevel": {
+        "type": "string",
+        "enum": [
+          "read",
+          "write"
+        ]
+      },
+      "ShareAccess": {
+        "type": "object",
+        "required": [
+          "access"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/AccessLevel"
+          }
+        }
+      },
+      "Share": {
+        "type": "object",
+        "required": [
+          "sharee",
+          "access",
+          "collection",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sharee": {
+            "type": "string"
+          },
+          "access": {
+            "$ref": "#/components/schemas/AccessLevel"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Id of the collection in the home of the sharee, which can differ from the one at its owner"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ShareList": {
+        "type": "object",
+        "required": [
+          "shares"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Share"
+            }
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "invalid_request",
+          "unauthorized",
+          "no_such_route",
+          "account_not_found",
+          "app_token_not_found",
+          "collection_not_found",
+          "sharee_not_found",
+          "share_not_found",
+          "method_not_allowed",
+          "account_exists",
+          "account_disabled",
+          "account_owns_collections",
+          "collection_exists",
+          "not_shareable",
+          "sharee_ambiguous",
+          "body_too_large",
+          "unsupported_media_type",
+          "internal"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

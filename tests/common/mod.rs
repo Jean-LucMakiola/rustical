@@ -67,6 +67,7 @@ pub fn rustical_process(
                     nextcloud_login: Default::default(),
                     caldav: Default::default(),
                     maintenance: Default::default(),
+                    admin_api: None,
                 },
                 Some(cloned_start_notify),
                 false,
