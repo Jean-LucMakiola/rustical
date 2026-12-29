@@ -28,6 +28,7 @@ rustical_xml.workspace = true
 tokio.workspace = true
 clap.workspace = true
 rustical_dav.workspace = true
+percent-encoding.workspace = true
 rustical_ical.workspace = true
 axum.workspace = true
 http.workspace = true

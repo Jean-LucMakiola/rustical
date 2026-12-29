@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM principal_aliases WHERE alias = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c26dc674ac5f6b522466866b1823de2c026bea418e6d9b22a6230b6a6ab4d257"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO principal_aliases (alias, principal) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8d597b61d771ee5fd1ad66c085354769a5cb069b684f422a9718a664f076b183"
+}

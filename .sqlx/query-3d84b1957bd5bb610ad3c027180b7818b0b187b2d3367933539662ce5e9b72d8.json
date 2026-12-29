@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT displayname, password_hash, disabled, email AS \"email?: String\"\n            FROM principals LEFT JOIN principal_emails ON principal = id WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "displayname",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "displayname"
+          }
+        }
+      },
+      {
+        "name": "password_hash",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "password_hash"
+          }
+        }
+      },
+      {
+        "name": "disabled",
+        "ordinal": 2,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "disabled"
+          }
+        }
+      },
+      {
+        "name": "email?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principal_emails",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "3d84b1957bd5bb610ad3c027180b7818b0b187b2d3367933539662ce5e9b72d8"
+}

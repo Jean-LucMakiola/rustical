@@ -3889,6 +3889,7 @@ dependencies = [
  "headers",
  "http",
  "password-auth",
+ "percent-encoding",
  "rand 0.10.5",
  "regex",
  "rstest",

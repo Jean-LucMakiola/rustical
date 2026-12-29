@@ -36,6 +36,8 @@ Authenticate with HTTP Basic authentication using your user id and a generated a
 Note that the user id is not allowed to contain a colon (`:`) character.
 Furthermore, the dollar (`$`) character is also forbidden.
 
+A user who was [moved to another id](moving-principals.md) can go on using the old one here.
+
 #### Principal impersonation
 
 If a user (e.g. alice) is member of a group (i.e. group.amazing) a client can authenticate as the group by specifying the username

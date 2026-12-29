@@ -33,7 +33,7 @@ fn test_propfind() {
             &format!("/carddav/principal/{}", principal.id),
             &propfind.prop,
             propfind.include.as_ref(),
-            &CardDavPrincipalUri("/carddav"),
+            &CardDavPrincipalUri::new("/carddav"),
             &principal,
         )
         .unwrap();

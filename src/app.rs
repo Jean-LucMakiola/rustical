@@ -15,7 +15,7 @@ use rustical_dav_push::{AllowedPushServers, DavPushStore};
 use rustical_frontend::nextcloud_login::nextcloud_login_router;
 use rustical_frontend::{FrontendConfig, frontend_router};
 use rustical_oidc::OidcConfig;
-use rustical_store::auth::AuthenticationProvider;
+use rustical_store::auth::{AuthenticationProvider, aliases::resolve_aliases};
 use rustical_store::{
     AddressbookStore, CalendarStore, CombinedCalendarStore, PrefixedCalendarStore, ShareStore,
 };
@@ -39,12 +39,13 @@ pub fn make_app<
     AS: AddressbookStore + PrefixedCalendarStore,
     CS: CalendarStore,
     DP: DavPushStore,
+    AP: AuthenticationProvider,
 >(
     addr_store: Arc<AS>,
     cal_store: Arc<CS>,
     dav_push_store: Arc<DP>,
     allowed_push_servers: AllowedPushServers,
-    auth_provider: Arc<impl AuthenticationProvider>,
+    auth_provider: Arc<AP>,
     share_store: Arc<dyn ShareStore>,
     frontend_config: FrontendConfig,
     oidc_config: Option<OidcConfig>,
@@ -129,6 +130,7 @@ pub fn make_app<
         }),
     );
 
+    let alias_provider = auth_provider.clone();
     let session_store = MemoryStore::default();
     if frontend_config.enabled {
         router = router.merge(frontend_router(
@@ -150,7 +152,7 @@ pub fn make_app<
         router = router.merge(rustical_dav_push::subscription_service(dav_push_store));
     }
 
-    router
+    let router = router
         .layer(
             SessionManagerLayer::new(session_store)
                 .with_name("rustical_session")
@@ -233,5 +235,13 @@ pub fn make_app<
                 response
             },
         ))
-        .layer(DefaultBodyLimit::max(payload_limit_mb * 1000 * 1000))
+        .layer(DefaultBodyLimit::max(payload_limit_mb * 1000 * 1000));
+
+    // Around the whole router, because it may change the address
+    Router::new()
+        .fallback_service(router)
+        .layer(axum::middleware::from_fn_with_state(
+            alias_provider,
+            resolve_aliases::<AP>,
+        ))
 }

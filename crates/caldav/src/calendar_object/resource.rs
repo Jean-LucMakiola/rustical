@@ -198,7 +198,7 @@ END:VCALENDAR"
         };
         assert!(matches!(
             resource.get_prop(
-                &CalDavPrincipalUri("/"),
+                &CalDavPrincipalUri::new("/"),
                 &Principal {
                     id: "user@rustical.dev".to_string(),
                     displayname: None,

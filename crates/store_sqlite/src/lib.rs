@@ -11,6 +11,8 @@ pub use calendar_store::SqliteCalendarStore;
 mod dav_push_store;
 pub use dav_push_store::SqliteDavPushStore;
 pub mod error;
+mod principal_move;
+pub use principal_move::{MoveError, MoveOutcome, PrincipalMove, describe, move_principals};
 mod principal_store;
 pub use principal_store::SqlitePrincipalStore;
 mod share_store;
@@ -30,19 +32,22 @@ pub(crate) enum ChangeOperation {
     Delete,
 }
 
-pub async fn create_db_pool(db_url: &str, migrate: bool) -> Result<Pool<Sqlite>, sqlx::Error> {
+fn connect_options(db_url: &str) -> Result<SqliteConnectOptions, sqlx::Error> {
     let options: SqliteConnectOptions = db_url.parse()?;
+    Ok(options
+        // Statements that write a row larger than 64 KiB inside a transaction (a vCard
+        // carrying a photo easily is) need a statement journal, which SQLite spills into a
+        // temporary file. Processes without a writable temp directory (e.g. a hardened quadlet)
+        // then fail with SQLITE_IOERR_GETTEMPPATH. We never need those journals on disk,
+        // so keep them in memory.
+        .pragma("temp_store", "MEMORY"))
+}
 
+pub async fn create_db_pool(db_url: &str, migrate: bool) -> Result<Pool<Sqlite>, sqlx::Error> {
     let db = SqlitePool::connect_with(
-        options
+        connect_options(db_url)?
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .create_if_missing(true)
-            // Statements that write a row larger than 64 KiB inside a transaction (a vCard
-            // carrying a photo easily is) need a statement journal, which SQLite spills into a
-            // temporary file. Processes without a writable temp directory (e.g. a hardened quadlet)
-            // then fail with SQLITE_IOERR_GETTEMPPATH. We never need those journals on disk,
-            // so keep them in memory.
-            .pragma("temp_store", "MEMORY"),
+            .create_if_missing(true),
     )
     .await?;
     if migrate {
@@ -50,4 +55,9 @@ pub async fn create_db_pool(db_url: &str, migrate: bool) -> Result<Pool<Sqlite>,
         sqlx::migrate!("./migrations").run(&db).await?;
     }
     Ok(db)
+}
+
+/// A database that exists, as it is: neither created nor brought up to date
+pub async fn open_db_pool(db_url: &str) -> Result<Pool<Sqlite>, sqlx::Error> {
+    SqlitePool::connect_with(connect_options(db_url)?.create_if_missing(false)).await
 }

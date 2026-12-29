@@ -3,6 +3,7 @@ use std::io::IsTerminal;
 use super::membership::MembershipArgs;
 use crate::{
     app_token::{AppTokenArgs, cmd_app_token},
+    commands::move_principals::{MoveArgs, cmd_move},
     config::Config,
     get_data_stores,
     membership::cmd_membership,
@@ -77,6 +78,11 @@ pub struct SetDisabledArgs {
 }
 
 #[derive(Parser, Debug)]
+pub struct ForgetAliasArgs {
+    pub alias: String,
+}
+
+#[derive(Parser, Debug)]
 pub struct EditArgs {
     pub id: String,
     // This argument is just there so that we can create a user password in an integration test
@@ -113,6 +119,15 @@ pub enum PrincipalsCommand {
     Disable(SetDisabledArgs),
     #[command(about = "Undo disable: sessions and app tokens work again")]
     Enable(SetDisabledArgs),
+    #[command(
+        about = "Give principals other ids, with all they have. Stop the server first",
+        long_about = "Give principals other ids, with everything that belongs to them: all of them or, after an error, none.\n\nThe old id stays valid for the devices that were set up with it. It is refused if the new id belongs to a principal that is not empty. Moves that were done before are skipped. Stop the server first."
+    )]
+    Move(MoveArgs),
+    #[command(
+        about = "Forget an id a principal had before it was moved. Devices that use it have to be set up again"
+    )]
+    ForgetAlias(ForgetAliasArgs),
     Membership(MembershipArgs),
     AppToken(AppTokenArgs),
 }
@@ -123,13 +138,28 @@ pub enum PrincipalsCommand {
     clippy::too_many_lines
 )]
 pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Result<()> {
+    let args = match args.command {
+        PrincipalsCommand::Move(args) => return cmd_move(args, &config).await,
+        command => PrincipalsArgs { command },
+    };
     let (_, _, _, principal_store, share_store, _) =
         get_data_stores(true, &config.data_store).await?;
     match args.command {
         PrincipalsCommand::List => {
+            let aliases = principal_store.get_aliases().await?;
             for principal in principal_store.get_principals().await? {
+                let earlier: Vec<_> = aliases
+                    .iter()
+                    .filter(|(_, id)| *id == principal.id)
+                    .map(|(alias, _)| alias.as_str())
+                    .collect();
+                let earlier = if earlier.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (earlier: {})", earlier.join(", "))
+                };
                 println!(
-                    "{} (displayname={}) [{}]{}",
+                    "{} (displayname={}) [{}]{}{earlier}",
                     principal.id,
                     principal.displayname.unwrap_or_default(),
                     principal.principal_type,
@@ -197,6 +227,11 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
         PrincipalsCommand::Enable(SetDisabledArgs { id }) => {
             principal_store.set_principal_disabled(&id, false).await?;
             println!("Principal {id} enabled");
+        }
+        PrincipalsCommand::Move(_) => unreachable!("handled above"),
+        PrincipalsCommand::ForgetAlias(ForgetAliasArgs { alias }) => {
+            principal_store.remove_alias(&alias).await?;
+            println!("{alias} is no alias any more");
         }
         PrincipalsCommand::Edit(EditArgs {
             id,

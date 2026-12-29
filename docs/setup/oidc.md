@@ -36,6 +36,11 @@ identity_providers:
           - https://rustical.example.com/frontend/login/oidc/callback
 ```
 
+!!! warning "Choose the claim before anybody signs in"
+    It becomes the id of the user. `sub` never changes. If a username or an address changes, the user
+    gets a new, empty account, and if somebody else gets it, they get the old account. To change the
+    claim later, [move the users](moving-principals.md).
+
 ### With environment variables
 
 ```sh

@@ -262,9 +262,51 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         )
         .execute(&self.db)
         .await
-        .map_err(crate::Error::from)?;
+        .map_err(|err| match err.as_database_error() {
+            // From the trigger
+            Some(err) if err.message().contains("principal id is an alias") => {
+                Error::PrincipalIdIsAlias
+            }
+            _ => crate::Error::from(err).into(),
+        })?;
         if result.rows_affected() == 0 {
             return Err(Error::AlreadyExists);
+        }
+        Ok(())
+    }
+
+    #[instrument]
+    async fn get_principal_of_alias(&self, alias: &str) -> Result<Option<String>, Error> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT principal FROM principal_aliases WHERE alias = ?"#,
+            alias
+        )
+        .fetch_optional(&self.db)
+        .await
+        .map_err(crate::Error::from)?)
+    }
+
+    #[instrument]
+    async fn get_aliases(&self) -> Result<Vec<(String, String)>, Error> {
+        Ok(
+            sqlx::query!(r#"SELECT alias, principal FROM principal_aliases ORDER BY alias"#)
+                .fetch_all(&self.db)
+                .await
+                .map_err(crate::Error::from)?
+                .into_iter()
+                .map(|row| (row.alias, row.principal))
+                .collect(),
+        )
+    }
+
+    #[instrument]
+    async fn remove_alias(&self, alias: &str) -> Result<(), Error> {
+        let result = sqlx::query!(r#"DELETE FROM principal_aliases WHERE alias = ?"#, alias)
+            .execute(&self.db)
+            .await
+            .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::NotFound);
         }
         Ok(())
     }

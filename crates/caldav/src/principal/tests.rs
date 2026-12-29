@@ -84,7 +84,7 @@ async fn test_propfind() {
             &format!("/caldav/principal/{}", principal.id),
             &propfind.prop,
             propfind.include.as_ref(),
-            &CalDavPrincipalUri("/caldav"),
+            &CalDavPrincipalUri::new("/caldav"),
             &principal,
         )
         .unwrap();

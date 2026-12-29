@@ -16,6 +16,7 @@ nav = [
   { "Client Setup" = "setup/client.md" },
   { "Sharing" = "setup/sharing.md" },
   { "OpenID Connect" = "setup/oidc.md" },
+  { "Moving users to other ids" = "setup/moving-principals.md" },
   { "Admin API" = "setup/admin-api.md" },
   { "Developers" = [
     "developers/index.md",

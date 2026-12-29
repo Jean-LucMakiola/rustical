@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT alias, principal FROM principal_aliases ORDER BY alias",
+  "describe": {
+    "columns": [
+      {
+        "name": "alias",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principal_aliases",
+            "name": "alias"
+          }
+        }
+      },
+      {
+        "name": "principal",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principal_aliases",
+            "name": "principal"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ac96579fbdcb73fe774b6c4eea4385e80b17f2a5ec334aecfd3bedd382c8b570"
+}

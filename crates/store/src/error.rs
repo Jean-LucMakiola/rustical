@@ -33,6 +33,9 @@ pub enum Error {
     #[error("The principal still owns calendars or addressbooks, maybe in the trash bin")]
     PrincipalOwnsCollections,
 
+    #[error("This id is an earlier one of another account")]
+    PrincipalIdIsAlias,
+
     #[error("Invalid visibility levels")]
     InvalidVisibility,
 
@@ -64,9 +67,10 @@ impl Error {
                 StatusCode::FORBIDDEN
             }
             // Other writes through a share that break a rule of the owner's calendar
-            Self::AlreadyExists | Self::PrincipalOwnsCollections | Self::CopyRule(_) => {
-                StatusCode::CONFLICT
-            }
+            Self::AlreadyExists
+            | Self::PrincipalOwnsCollections
+            | Self::PrincipalIdIsAlias
+            | Self::CopyRule(_) => StatusCode::CONFLICT,
             Self::InvalidPrincipalId
             | Self::InvalidPrincipalType(_)
             | Self::ShareRejected(_)

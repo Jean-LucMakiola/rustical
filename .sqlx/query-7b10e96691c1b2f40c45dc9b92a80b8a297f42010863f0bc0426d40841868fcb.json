@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT principal FROM principal_aliases WHERE alias = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "principal",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principal_aliases",
+            "name": "principal"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7b10e96691c1b2f40c45dc9b92a80b8a297f42010863f0bc0426d40841868fcb"
+}

@@ -6,7 +6,7 @@ use crate::integration_tests::{
 };
 use http::StatusCode;
 use rustical_store::{AddressbookWriteStore, CalendarReadStore, CalendarWriteStore};
-use rustical_store_sqlite::tests::test_store_context;
+use rustical_store_sqlite::{PrincipalMove, move_principals, tests::test_store_context};
 use serde_json::{Value, json};
 
 const ANN: &str = "/v1/accounts/ann";
@@ -745,4 +745,24 @@ async fn test_answers_of_simultaneous_changes() {
         let [first, second] = &values;
         tokio::join!(patch(first), patch(second), patch(first), patch(second));
     }
+}
+
+/// The id an account had before it was moved is neither free nor another name for it
+#[tokio::test]
+async fn test_moved_account() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    admin.ok("PUT", "/v1/accounts/anna", Some(json!({}))).await;
+    let moves = [PrincipalMove {
+        from: "anna".to_owned(),
+        to: "1".to_owned(),
+    }];
+    move_principals(&context.db, &moves, false).await.unwrap();
+    let answer = admin
+        .call("PUT", "/v1/accounts/anna", Some(json!({})))
+        .await;
+    assert_eq!(answer.error(), (409, "account_exists"));
+    let answer = admin.call("GET", "/v1/accounts/anna", None).await;
+    assert_eq!(answer.error(), (404, "account_not_found"));
+    admin.ok("PUT", "/v1/accounts/1", Some(json!({}))).await;
 }

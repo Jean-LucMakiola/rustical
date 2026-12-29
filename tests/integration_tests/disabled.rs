@@ -28,7 +28,10 @@ use rustical_store::{
     Access, Error, Secret, ShareStore,
     auth::{AuthenticationProvider, Principal, PrincipalType},
 };
-use rustical_store_sqlite::tests::{TestStoreContext, test_store_context};
+use rustical_store_sqlite::{
+    PrincipalMove, move_principals,
+    tests::{TestStoreContext, test_store_context},
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -581,4 +584,24 @@ async fn test_oidc_login() {
     let cookie = answer.cookie().unwrap();
     let answer = call(&app, "GET", page, session(&cookie), "").await;
     assert_eq!(answer.status, StatusCode::OK);
+
+    // Moved, but the claim is still the old id (or somebody else has this username now): neither
+    // into the moved account nor into a new one. Sessions from before have ended too
+    let moves = [PrincipalMove {
+        from: "anna".to_owned(),
+        to: "1".to_owned(),
+    }];
+    move_principals(&context.db, &moves, false).await.unwrap();
+    for page in [page, "/frontend/user/1"] {
+        let answer = call(&app, "GET", page, session(&cookie), "").await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    }
+    let answer = oidc_login(&app, &idp).await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    assert!(answer.body.contains("earlier"), "{}", answer.body);
+    let refused = answer.cookie().unwrap();
+    let answer = call(&app, "GET", "/frontend/user/1", session(&refused), "").await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    let principals = context.principal_store.get_principals().await.unwrap();
+    assert!(principals.iter().all(|principal| principal.id != "anna"));
 }

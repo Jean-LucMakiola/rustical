@@ -82,6 +82,7 @@ mod admin_api;
 mod caldav;
 mod carddav;
 mod disabled;
+mod moved;
 mod push;
 mod push_registration;
 mod sharing;

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO principal_emails (principal, email) VALUES (?, ?)\n                ON CONFLICT (principal) DO UPDATE SET email = excluded.email",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fa685de6f2264a6ff431157cbf741afd60787d038e971ca42b515da66a148a49"
+}

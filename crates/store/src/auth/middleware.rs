@@ -2,6 +2,7 @@ use super::AuthenticationProvider;
 use axum::{extract::Request, response::Response};
 use futures_core::future::BoxFuture;
 use headers::{Authorization, HeaderMapExt, authorization::Basic};
+use rustical_dav::resource::PrincipalAliases;
 use std::{
     sync::Arc,
     task::{Context, Poll},
@@ -9,6 +10,20 @@ use std::{
 use tower::{Layer, Service};
 use tower_sessions::Session;
 use tracing::{Instrument, info_span};
+
+/// The id of the principal that is called `name`. If that is an earlier one of its ids, the answer
+/// has to use it too.
+async fn resolve<AP: AuthenticationProvider>(
+    auth_provider: &AP,
+    name: &str,
+    aliases: &mut PrincipalAliases,
+) -> String {
+    if let Ok(Some(id)) = auth_provider.get_principal_of_alias(name).await {
+        aliases.add(id.clone(), name.to_owned());
+        return id;
+    }
+    name.to_owned()
+}
 
 pub struct AuthenticationLayer<AP: AuthenticationProvider> {
     auth_provider: Arc<AP>,
@@ -92,17 +107,30 @@ where
                     (user_id, None)
                 };
                 let password = auth.password();
+                // A device that was set up before the principal was moved to its present id. The
+                // token decides, so somebody else who has the name now gets nowhere with it.
+                let mut aliases = request
+                    .extensions()
+                    .get::<PrincipalAliases>()
+                    .cloned()
+                    .unwrap_or_default();
+                let user_id = resolve(ap.as_ref(), user_id, &mut aliases).await;
+                let impersonating = match impersonating {
+                    Some(id) => Some(resolve(ap.as_ref(), id, &mut aliases).await),
+                    None => None,
+                };
 
                 if let Ok(Some(user)) = ap
-                    .validate_app_token(user_id, password)
+                    .validate_app_token(&user_id, password)
                     .instrument(info_span!("validate_user_token"))
                     .await
                 {
+                    request.extensions_mut().insert(aliases);
                     // Make sure user is authorized to impersonate another principal
                     if let Some(impersonating) = impersonating {
-                        if user.memberships().contains(&impersonating)
+                        if user.memberships().contains(&impersonating.as_str())
                             && let Ok(Some(impersonating)) =
-                                ap.get_enabled_principal(impersonating).await
+                                ap.get_enabled_principal(&impersonating).await
                         {
                             request.extensions_mut().insert(impersonating);
                         }

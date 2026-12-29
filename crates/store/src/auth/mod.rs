@@ -1,3 +1,4 @@
+pub mod aliases;
 pub mod middleware;
 mod principal;
 use crate::{Secret, error::Error};
@@ -45,7 +46,22 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
     /// Ignores `Principal.membership` field which is instead managed
     /// via the `*_membership` methods.
     /// `Principal.disabled` only counts for a new principal, overwriting never changes it.
+    /// Returns [`Error::PrincipalIdIsAlias`] for an id another principal had before.
     async fn insert_principal(&self, user: Principal, overwrite: bool) -> Result<(), Error>;
+
+    /// The id of the principal that had the id `alias` before it was moved to its present one.
+    ///
+    /// Only for devices that were set up with the old id: to find out whose app token to check, and
+    /// what the addresses they have saved stand for. Nobody is signed in or shared with by an alias
+    /// alone, because a person who has the name today may be somebody else.
+    async fn get_principal_of_alias(&self, alias: &str) -> Result<Option<String>, Error>;
+
+    /// All aliases, each with the id of its principal
+    async fn get_aliases(&self) -> Result<Vec<(String, String)>, Error>;
+
+    /// Ends an alias. Devices that still use it cannot sign in any more. Returns
+    /// [`Error::NotFound`] for no such alias.
+    async fn remove_alias(&self, alias: &str) -> Result<(), Error>;
 
     /// Disables a principal or enables it again. Returns [`Error::NotFound`] for no such principal.
     ///

@@ -2,12 +2,11 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 use axum::response::Redirect;
 use axum::routing::any;
-use axum::{Extension, Router};
-use derive_more::Constructor;
+use axum::{Extension, Router, extract::Request};
 pub use error::Error;
 use http::Uri;
 use principal::PrincipalResourceService;
-use rustical_dav::resource::{PrincipalUri, ResourceService};
+use rustical_dav::resource::{PrincipalAliases, PrincipalUri, ResourceService};
 use rustical_dav::resources::RootResourceService;
 use rustical_dav::rfc_3986_percent_encode;
 use rustical_dav_push::{AllowedPushServers, DavPushStore};
@@ -23,8 +22,15 @@ pub mod addressbook;
 pub mod error;
 pub mod principal;
 
-#[derive(Debug, Clone, Constructor)]
-pub struct CardDavPrincipalUri(&'static str);
+#[derive(Debug, Clone)]
+pub struct CardDavPrincipalUri(&'static str, PrincipalAliases);
+
+impl CardDavPrincipalUri {
+    #[must_use]
+    pub fn new(prefix: &'static str) -> Self {
+        Self(prefix, PrincipalAliases::default())
+    }
+}
 
 impl PrincipalUri for CardDavPrincipalUri {
     fn principal_collection(&self) -> Uri {
@@ -34,7 +40,7 @@ impl PrincipalUri for CardDavPrincipalUri {
             .unwrap()
     }
     fn principal_uri(&self, principal: &str) -> Uri {
-        let principal = rfc_3986_percent_encode(principal);
+        let principal = rfc_3986_percent_encode(self.1.name_of(principal));
         Uri::builder()
             .path_and_query(format!("{}{}/", self.principal_collection(), principal))
             .build()
@@ -57,9 +63,18 @@ pub fn carddav_router<AP: AuthenticationProvider, A: AddressbookStore, DP: DavPu
             prefix,
             RootResourceService::<_, Principal, CardDavPrincipalUri>::new(principal_service)
                 .axum_router()
+                .layer(axum::middleware::map_request(
+                    move |mut request: Request| {
+                        let aliases = request.extensions().get::<PrincipalAliases>().cloned();
+                        let principal_uri =
+                            CardDavPrincipalUri(prefix, aliases.unwrap_or_default());
+                        request.extensions_mut().insert(principal_uri);
+                        std::future::ready(request)
+                    },
+                ))
+                // Knows the aliases, so it has to run first
                 .layer(AuthenticationLayer::new(auth_provider))
-                .layer(Extension(allowed_push_servers))
-                .layer(Extension(CardDavPrincipalUri(prefix))),
+                .layer(Extension(allowed_push_servers)),
         )
         .route(
             "/.well-known/carddav",
@@ -78,7 +93,7 @@ mod tests {
     #[case("asd@asd.de", "/carddav/principal/asd%40asd.de/")]
     fn test_principal_uri_encoding(#[case] principal: &str, #[case] output: &str) {
         assert_eq!(
-            CardDavPrincipalUri("/carddav").principal_uri(principal),
+            CardDavPrincipalUri::new("/carddav").principal_uri(principal),
             output
         );
     }

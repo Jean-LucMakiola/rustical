@@ -1,10 +1,9 @@
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
-use axum::{Extension, Router};
-use derive_more::Constructor;
+use axum::{Extension, Router, extract::Request};
 use http::Uri;
 use principal::PrincipalResourceService;
-use rustical_dav::resource::{PrincipalUri, ResourceService};
+use rustical_dav::resource::{PrincipalAliases, PrincipalUri, ResourceService};
 use rustical_dav::resources::RootResourceService;
 use rustical_dav::rfc_3986_percent_encode;
 use rustical_dav_push::{AllowedPushServers, DavPushStore};
@@ -20,8 +19,15 @@ pub mod error;
 pub mod principal;
 pub use error::Error;
 
-#[derive(Debug, Clone, Constructor)]
-pub struct CalDavPrincipalUri(&'static str);
+#[derive(Debug, Clone)]
+pub struct CalDavPrincipalUri(&'static str, PrincipalAliases);
+
+impl CalDavPrincipalUri {
+    #[must_use]
+    pub fn new(prefix: &'static str) -> Self {
+        Self(prefix, PrincipalAliases::default())
+    }
+}
 
 impl PrincipalUri for CalDavPrincipalUri {
     fn principal_collection(&self) -> Uri {
@@ -31,7 +37,7 @@ impl PrincipalUri for CalDavPrincipalUri {
             .unwrap()
     }
     fn principal_uri(&self, principal: &str) -> Uri {
-        let principal = rfc_3986_percent_encode(principal);
+        let principal = rfc_3986_percent_encode(self.1.name_of(principal));
         Uri::builder()
             .path_and_query(format!("{}{}/", self.principal_collection(), principal))
             .build()
@@ -61,9 +67,17 @@ pub fn caldav_router<AP: AuthenticationProvider, C: CalendarStore, DP: DavPushSt
             config,
         })
         .axum_router()
+        .layer(axum::middleware::map_request(
+            move |mut request: Request| {
+                let aliases = request.extensions().get::<PrincipalAliases>().cloned();
+                let principal_uri = CalDavPrincipalUri(prefix, aliases.unwrap_or_default());
+                request.extensions_mut().insert(principal_uri);
+                std::future::ready(request)
+            },
+        ))
+        // Knows the aliases, so it has to run first
         .layer(AuthenticationLayer::new(auth_provider))
-        .layer(Extension(allowed_push_servers))
-        .layer(Extension(CalDavPrincipalUri(prefix))),
+        .layer(Extension(allowed_push_servers)),
     )
 }
 
@@ -95,7 +109,7 @@ mod tests {
     #[case("asd@asd.de", "/caldav/principal/asd%40asd.de/")]
     fn test_principal_uri_encoding(#[case] principal: &str, #[case] output: &str) {
         assert_eq!(
-            CalDavPrincipalUri("/caldav").principal_uri(principal),
+            CalDavPrincipalUri::new("/caldav").principal_uri(principal),
             output
         );
     }

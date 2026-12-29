@@ -83,6 +83,7 @@ impl From<Error> for ApiError {
     fn from(error: Error) -> Self {
         let code = match &error {
             Error::InvalidPrincipalId => ErrorCode::InvalidRequest,
+            Error::PrincipalIdIsAlias => ErrorCode::AccountExists,
             Error::PrincipalOwnsCollections => ErrorCode::AccountOwnsCollections,
             Error::ShareRejected(rejection) => match rejection {
                 // The store also speaks of e-mail addresses, which are not used here

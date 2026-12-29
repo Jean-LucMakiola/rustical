@@ -22,7 +22,7 @@ mod resource_service;
 
 pub use axum_methods::{AxumMethods, MethodFunction};
 pub use axum_service::AxumService;
-pub use principal_uri::PrincipalUri;
+pub use principal_uri::{PrincipalAliases, PrincipalUri};
 
 pub trait ResourceProp: XmlSerialize + XmlDeserialize {}
 impl<T: XmlSerialize + XmlDeserialize> ResourceProp for T {}

@@ -118,7 +118,7 @@
           "accounts"
         ],
         "summary": "Create an account, unless it exists",
-        "description": "Safe to repeat: an account that exists is returned as it is, whatever its display name. If `enabled` is given and differs from the account that exists, the answer is `account_exists` and nothing changes, use `updateAccount` for that. New ids must not contain `:`, `$`, `/` or control characters, not have spaces around them, not be `.` or `..` and have at most 255 bytes. An account has no password; its user signs in through OIDC or with an app token. For an account that nobody should ever sign in to, such as one that owns the collections of a family, use `enabled: false`: its collections can be managed and shared all the same.",
+        "description": "Safe to repeat: an account that exists is returned as it is, whatever its display name. If `enabled` is given and differs from the account that exists, the answer is `account_exists` and nothing changes, use `updateAccount` for that. An id that another account had before it was moved to its present one is `account_exists` too. New ids must not contain `:`, `$`, `/` or control characters, not have spaces around them, not be `.` or `..` and have at most 255 bytes. An account has no password; its user signs in through OIDC or with an app token. For an account that nobody should ever sign in to, such as one that owns the collections of a family, use `enabled: false`: its collections can be managed and shared all the same.",
         "requestBody": {
           "required": true,
           "content": {

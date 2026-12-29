@@ -9,6 +9,7 @@ use rustical_frontend::FrontendConfig;
 pub mod app_token;
 mod health;
 pub mod membership;
+mod move_principals;
 pub mod principals;
 mod share;
 

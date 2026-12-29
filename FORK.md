@@ -9,6 +9,7 @@ Hortula. The aim is to have none of this left once upstream has it.
 | `feat/sharing` | Sharing, based on [#287](https://github.com/lennart-k/rustical/pull/287) by Thomas Steinbach, and the fixes it needs. Meant for upstream, so nothing specific to Hortula belongs here |
 | `fix/*` | Single fixes offered upstream |
 | `feat/admin-api` | Disabling users, and the [admin API](docs/setup/admin-api.md) for the service that manages accounts. Cut from `hortula`. The commits about disabling and deleting users come first and do not need the rest, so they can be offered upstream on their own |
+| `feat/move-principal` | [Moving users to other ids](docs/setup/moving-principals.md), so that accounts named after the username at Zitadel can change to its id. Cut from `feat/admin-api` |
 | `hortula` | What runs: `feat/sharing`, this file and the image build |
 
 How sharing works: [for users and administrators](docs/setup/sharing.md),
@@ -26,6 +27,22 @@ How sharing works: [for users and administrators](docs/setup/sharing.md),
   start a `/v2`.
 - An image without the admin API refuses to start with an `[admin_api]` section or the environment
   variables for it, as with every setting it does not know.
+
+## Moving users
+
+[For administrators](docs/setup/moving-principals.md). The move is in
+`crates/store_sqlite/src/principal_move.rs`, the old ids are in the table `principal_aliases`.
+
+- The move knows every column that holds the id of a user. A test fails for every column that is new
+  and not in one of its two lists: decide, do not just add it to the second.
+- Triggers keep an alias from being the id of a user, and the other way round. Whatever creates users
+  gets `PrincipalIdIsAlias`.
+- `get_principal_of_alias` is for the login with an app token and for DAV addresses only. An alias says
+  what a device means, never who somebody is.
+- `rustical_store::auth::aliases` translates the address before the routes see it. The addresses in
+  the answer come from `OriginalUri` or from `PrincipalUri`, which has the name the device uses. A new
+  answer with addresses in it has to use one of the two. `tests/integration_tests/moved.rs` compares
+  the answers from before and after a move.
 
 ## Image
 
@@ -53,7 +70,7 @@ force-pushed.
 
 1. Merge the release tag into `feat/sharing`. Read upstream's new migrations first: do they
    touch the tables listed in [the developer page](docs/developers/sharing.md#tables), or bring
-   sharing of their own?
+   sharing of their own? Do new tables hold ids of users ([moving users](#moving-users))?
 2. If both sides changed queries, rebuild the files in `.sqlx`.
 3. Look at every new route that reads or writes calendar objects or contacts. It has to go through
    `rustical_store::shared`, or it shows private items to everyone. The compiler does not notice.
