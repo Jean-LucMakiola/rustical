@@ -509,7 +509,6 @@ async fn test_refused_as_a_whole(
 #[rstest]
 #[case("INSERT INTO app_tokens (id, principal, token, displayname) VALUES ('t', '1', 'x', 'x')")]
 #[case("UPDATE principals SET password_hash = 'x' WHERE id = '1'")]
-#[case("INSERT INTO memberships VALUES ('1', 'team')")]
 #[case("INSERT INTO memberships VALUES ('user', '1')")]
 #[case("INSERT INTO principal_aliases (alias, principal) VALUES ('one', '1')")]
 #[case(
@@ -559,6 +558,9 @@ async fn test_target_is_empty(
     sqlx::raw_sql(
         "INSERT INTO principals (id, principal_type, displayname, disabled)
             VALUES ('1', 'INDIVIDUAL', 'Anna B.', TRUE), ('2', 'INDIVIDUAL', NULL, FALSE);
+        INSERT INTO principals (id, principal_type) VALUES ('new-team', 'GROUP');
+        INSERT INTO memberships VALUES
+            ('1', 'team'), ('1', 'new-team'), ('1', 'anna'), ('2', 'new-team');
         INSERT INTO principal_emails VALUES ('1', 'new@example.org');",
     )
     .execute(&db)
@@ -583,6 +585,24 @@ async fn test_target_is_empty(
             .unwrap();
     let expected = [("1", "new@example.org"), ("2", "ben@example.org")];
     assert_eq!(emails, expected.map(|(id, m)| (id.into(), m.into())));
+    // What the identity provider has assigned already
+    let memberships: Vec<(String, String)> =
+        sqlx::query_as("SELECT principal, member_of FROM memberships ORDER BY 1, 2")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let expected = [
+        ("1", "2"),
+        ("1", "new-team"),
+        ("1", "team"),
+        ("2", "1"),
+        ("2", "new-team"),
+        ("2", "team"),
+    ];
+    assert_eq!(
+        memberships,
+        expected.map(|(id, group)| (id.into(), group.into()))
+    );
     foreign_keys_hold(&db).await;
 }
 

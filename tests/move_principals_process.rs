@@ -86,6 +86,23 @@ fn test_move() {
     setup.ok(&["create", "anna"], "");
 }
 
+/// The move is done, also if nobody can read about it
+#[test]
+#[cfg(target_os = "linux")]
+fn test_output_fails() {
+    let setup = Setup::new();
+    let status = Command::new(env!("CARGO_BIN_EXE_rustical"))
+        .args(["principals", "move", "anna", "1"])
+        .env_clear()
+        .env("CONFIG_FILE", setup.0.path().join("none.toml"))
+        .env("RUSTICAL_DATA_STORE__SQLITE__DB_URL", setup.db())
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(setup.ok(&["list"], "").contains("(earlier: anna)"));
+}
+
 #[test]
 fn test_wrong_usage() {
     let setup = Setup::new();

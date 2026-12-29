@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO memberships (principal, member_of)\n            SELECT ?1, member_of FROM memberships WHERE principal = ?2 AND member_of <> ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d200199d508dbd34960c9be9de1ab114d373782e3df2aa2174632092a40a1856"
+}

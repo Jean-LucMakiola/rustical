@@ -2,7 +2,10 @@ use crate::config::{Config, DataStoreConfig};
 use anyhow::{Context, bail};
 use clap::Parser;
 use rustical_store_sqlite::{MoveOutcome, PrincipalMove, describe, move_principals, open_db_pool};
-use std::{io::Read, path::PathBuf};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+};
 
 #[derive(Parser, Debug)]
 #[command(group(clap::ArgGroup::new("what").required(true).multiple(true).args(["from", "list"])))]
@@ -70,10 +73,23 @@ pub async fn cmd_move(args: MoveArgs, config: &Config) -> anyhow::Result<()> {
     db.close().await;
     let outcomes = result.context("Nothing was changed")?;
 
+    // It is done, so output that nobody reads must not look like a failure
+    let _ = report(&moves, outcomes, dry_run);
+    Ok(())
+}
+
+fn report(
+    moves: &[PrincipalMove],
+    outcomes: Vec<MoveOutcome>,
+    dry_run: bool,
+) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
     let mut count = 0;
     for (PrincipalMove { from, to }, outcome) in moves.iter().zip(outcomes) {
         match outcome {
-            MoveOutcome::MovedBefore => println!("{from} -> {to}: moved before, nothing to do"),
+            MoveOutcome::MovedBefore => {
+                writeln!(out, "{from} -> {to}: moved before, nothing to do")?;
+            }
             MoveOutcome::Moved { replaced, content } => {
                 count += 1;
                 let content = if content.is_empty() {
@@ -86,16 +102,15 @@ pub async fn cmd_move(args: MoveArgs, config: &Config) -> anyhow::Result<()> {
                 } else {
                     ""
                 };
-                println!("{from} -> {to}{replaced}: {content}");
+                writeln!(out, "{from} -> {to}{replaced}: {content}")?;
             }
         }
     }
     if dry_run {
-        println!("Dry run: {count} would be moved, nothing was changed");
+        writeln!(out, "Dry run: {count} would be moved, nothing was changed")
     } else {
-        println!("{count} moved");
+        writeln!(out, "{count} moved")
     }
-    Ok(())
 }
 
 #[cfg(test)]

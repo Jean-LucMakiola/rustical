@@ -208,8 +208,11 @@ async fn plan(
         content.insert("passwords", 1);
     }
     for (table, column, what) in PRINCIPAL_COLUMNS {
-        // Every login brings the address again
-        if *table == "principal_emails" {
+        // The identity provider assigns both at a login. `move_principal` keeps them
+        if matches!(
+            (*table, *column),
+            ("principal_emails" | "memberships", "principal")
+        ) {
             continue;
         }
         let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -275,6 +278,14 @@ async fn move_principal(
         to
     )
     .fetch_optional(&mut *conn)
+    .await?;
+    sqlx::query!(
+        r#"INSERT OR IGNORE INTO memberships (principal, member_of)
+            SELECT ?1, member_of FROM memberships WHERE principal = ?2 AND member_of <> ?1"#,
+        from,
+        to
+    )
+    .execute(&mut *conn)
     .await?;
     sqlx::query!(r#"DELETE FROM principals WHERE id = ?"#, to)
         .execute(&mut *conn)

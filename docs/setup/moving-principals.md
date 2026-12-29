@@ -7,14 +7,16 @@ everything they share. `rustical principals move` gives users other ids, for exa
 
 ## How to
 
-1. Write a list: one user per line, the present id, a tab, the new id.
+1. Stop RustiCal and copy the database, with the files next to it that end in `-wal` and `-shm`. This
+   comes first: every other command of a newer RustiCal, also `rustical principals list`, updates the
+   database, and the older one does not start with it any more.
+2. Write a list: one user per line, the present id, a tab, the new id.
 
     ```
     anna	298374928374
     ben	298374928399
     ```
 
-2. Stop RustiCal and copy the database, with the files next to it that end in `-wal` and `-shm`.
 3. Look at what would happen. This changes nothing, not even the version of the database:
 
     ```sh
@@ -50,8 +52,8 @@ far.
 ## If the new id exists
 
 - **Without content**, for example because somebody signed in too early: it is replaced. A display name
-  it has is used if the user had none, its e-mail address is used, and if it was disabled the user is
-  disabled.
+  it has is used if the user had none, its e-mail address is used, the user is also added to its
+  groups, and if it was disabled the user is disabled.
 - **With anything in it**: refused, and it says what is there. That includes the trash bin, app tokens,
   a password and shares. RustiCal never merges two users. Delete the one that is not needed with
   `rustical principals remove <id>`, or with `--delete-collections` together with all it has.
