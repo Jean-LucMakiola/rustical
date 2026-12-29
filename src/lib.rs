@@ -96,6 +96,7 @@ pub async fn get_data_stores(
                 send.clone(),
                 *skip_broken,
             ));
+            addressbook_store.fill_uids().await?;
             if *run_repairs {
                 info!("Running repair tasks");
                 addressbook_store.repair_orphans().await?;

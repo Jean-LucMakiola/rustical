@@ -12,30 +12,18 @@ use rustical_store::{
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
-use tracing::{debug, error, instrument, warn};
+use tracing::{debug, error, info, instrument, warn};
 
 pub mod birthday_calendar;
 
 #[cfg(test)]
 mod tests;
 
-/// Contacts may have no UID, and an empty one says no more than none
-pub fn uid_of(object: &AddressObject) -> Option<&str> {
-    object.get_uid().filter(|uid| !uid.trim().is_empty())
-}
-
-/// A part of `uid` that is in the text of every contact with it. The UID is only in this text, so
-/// this selects the few to parse: the longest run of characters that are never escaped, from the
-/// start of the UID, which is not folded.
-fn plain_part(uid: &str) -> &str {
-    let start = uid
-        .char_indices()
-        .map(|(index, _)| index)
-        .find(|index| *index >= 40)
-        .map_or(uid, |end| &uid[..end]);
-    start
-        .split(|c: char| !(c.is_ascii_alphanumeric() || "-:.@_".contains(c)))
-        .max_by_key(|part| part.len())
+/// For the column `uid`. Contacts may have none, and an empty one says no more than that
+pub fn uid_of(object: &AddressObject) -> &str {
+    object
+        .get_uid()
+        .filter(|uid| !uid.trim().is_empty())
         .unwrap_or_default()
 }
 
@@ -77,6 +65,46 @@ impl SqliteAddressbookStore {
             db,
             sender,
             skip_broken,
+        }
+    }
+
+    /// Contacts from before the column `uid`. In parts, so that an interruption costs little: the
+    /// rest follows at the next start
+    pub async fn fill_uids(&self) -> Result<(), Error> {
+        let mut last = i64::MIN;
+        loop {
+            let mut tx = self
+                .db
+                .begin_with(BEGIN_IMMEDIATE)
+                .await
+                .map_err(crate::Error::from)?;
+            let rows = sqlx::query!(
+                r#"SELECT rowid AS "rowid!: i64", vcf FROM addressobjects
+                    WHERE rowid > ? AND uid IS NULL ORDER BY rowid LIMIT 500"#,
+                last
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+            let Some(row) = rows.last() else {
+                return Ok(());
+            };
+            last = row.rowid;
+            info!("Storing the UIDs of {} contacts", rows.len());
+            for row in rows {
+                // Broken ones are reported by `validate_objects`
+                let object = AddressObject::from_vcf(row.vcf).ok();
+                let uid = object.as_ref().map_or("", uid_of);
+                sqlx::query!(
+                    "UPDATE addressobjects SET uid = ? WHERE rowid = ?",
+                    uid,
+                    row.rowid
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::Error::from)?;
+            }
+            tx.commit().await.map_err(crate::Error::from)?;
         }
     }
 
@@ -487,23 +515,26 @@ impl SqliteAddressbookStore {
         overwrite: bool,
     ) -> Result<(), rustical_store::Error> {
         let vcf = object.get_vcf();
+        let uid = uid_of(object);
 
         (if overwrite {
             sqlx::query!(
-            "REPLACE INTO addressobjects (principal, addressbook_id, id, vcf) VALUES (?, ?, ?, ?)",
+            "REPLACE INTO addressobjects (principal, addressbook_id, id, vcf, uid) VALUES (?, ?, ?, ?, ?)",
             principal,
             addressbook_id,
             object_id,
-            vcf
+            vcf,
+            uid
         )
         } else {
             // If the object already exists a database error is thrown and handled in error.rs
             sqlx::query!(
-            "INSERT INTO addressobjects (principal, addressbook_id, id, vcf) VALUES (?, ?, ?, ?)",
+            "INSERT INTO addressobjects (principal, addressbook_id, id, vcf, uid) VALUES (?, ?, ?, ?, ?)",
             principal,
             addressbook_id,
             object_id,
-            vcf
+            vcf,
+            uid
         )
         })
         .execute(executor)
@@ -527,9 +558,10 @@ impl SqliteAddressbookStore {
         object_id: &str,
         object: &AddressObject,
     ) -> Result<(), Error> {
-        let Some(uid) = uid_of(object) else {
+        let uid = uid_of(object);
+        if uid.is_empty() {
             return Ok(());
-        };
+        }
         let name_used = sqlx::query_scalar!(
             r#"SELECT EXISTS(SELECT 1 FROM addressobjects
                 WHERE (principal, addressbook_id, id) = (?, ?, ?)) AS "used!: bool""#,
@@ -543,24 +575,17 @@ impl SqliteAddressbookStore {
         if name_used {
             return Ok(());
         }
-        let part = plain_part(uid);
-        let same_uid: Vec<_> = sqlx::query!(
-            r#"SELECT id, vcf, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
-                WHERE (principal, addressbook_id) = (?, ?) AND instr(vcf, ?) > 0
+        let same_uid = sqlx::query!(
+            r#"SELECT id, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
+                WHERE (principal, addressbook_id, uid) = (?, ?, ?)
                 ORDER BY deleted_at DESC"#,
             principal,
             addressbook_id,
-            part
+            uid
         )
         .fetch_all(&mut *conn)
         .await
-        .map_err(crate::Error::from)?
-        .into_iter()
-        .filter(|row| {
-            AddressObject::from_vcf(row.vcf.clone())
-                .is_ok_and(|stored| uid_of(&stored) == Some(uid))
-        })
-        .collect();
+        .map_err(crate::Error::from)?;
         // The one deleted last
         let Some(trashed) = same_uid.first() else {
             return Ok(());

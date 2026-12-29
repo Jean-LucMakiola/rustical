@@ -1344,6 +1344,7 @@ impl ShareStore for SqliteShareStore {
         .await
         .map_err(crate::Error::from)?;
         let vcf = object.get_vcf();
+        let uid = uid_of(&object);
         match row {
             // Deleted before the sharee could see it
             Some(row) if row.deleted_at.is_some_and(|at| at < shared_since) => {
@@ -1352,16 +1353,17 @@ impl ShareStore for SqliteShareStore {
             Some(row) => {
                 let stored = AddressObject::from_vcf(row.vcf)?;
                 // Another contact would destroy the deleted one
-                if row.deleted_at.is_some() && uid_of(&stored) != uid_of(&object) {
+                if row.deleted_at.is_some() && uid_of(&stored) != uid {
                     return Err(CopyRule::TrashHref.into());
                 }
                 // For the sharee there is no contact now if it was deleted
                 let seen = row.deleted_at.is_none().then(|| stored.get_etag());
                 preconditions.check(seen.as_deref())?;
                 sqlx::query!(
-                    r#"UPDATE addressobjects SET vcf = ?, updated_at = datetime(), deleted_at = NULL
+                    r#"UPDATE addressobjects SET vcf = ?, uid = ?, updated_at = datetime(), deleted_at = NULL
                         WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
                     vcf,
+                    uid,
                     owner,
                     addressbook_id,
                     object_id
@@ -1373,11 +1375,12 @@ impl ShareStore for SqliteShareStore {
             None => {
                 preconditions.check(None)?;
                 let inserted = sqlx::query!(
-                    r#"INSERT INTO addressobjects (principal, addressbook_id, id, vcf) VALUES (?, ?, ?, ?)"#,
+                    r#"INSERT INTO addressobjects (principal, addressbook_id, id, vcf, uid) VALUES (?, ?, ?, ?, ?)"#,
                     owner,
                     addressbook_id,
                     object_id,
-                    vcf
+                    vcf,
+                    uid
                 )
                 .execute(&mut *tx)
                 .await

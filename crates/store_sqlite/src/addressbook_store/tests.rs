@@ -2,7 +2,9 @@ use std::collections::HashSet;
 
 use rstest::rstest;
 use rustical_ical::AddressObject;
-use rustical_store::{Addressbook, AddressbookReadStore, AddressbookWriteStore};
+use rustical_store::{
+    Access, Addressbook, AddressbookReadStore, AddressbookWriteStore, Preconditions, ShareStore,
+};
 
 use crate::tests::{TestStoreContext, test_store_context};
 
@@ -259,18 +261,120 @@ async fn test_sync_no_changes_token(
     );
 }
 
-/// Without a part of the UID all contacts would be parsed for every new one
-#[rstest]
-#[case("4F2A-11", "4F2A-11")]
-#[case("{4F2A-11}", "4F2A-11")]
-#[case("a,b\\cde", "cde")]
-#[case("é", "")]
-#[case("", "")]
-// What comes later may be folded
-#[case(
-    "0123456789{0123456789012345678901234567890123456789}",
-    "01234567890123456789012345678"
-)]
-fn test_plain_part(#[case] uid: &str, #[case] expected: &str) {
-    assert_eq!(super::plain_part(uid), expected);
+/// Contacts from before the column `uid` get it at the next start, also more than one part of them
+#[tokio::test]
+async fn test_fill_uids() {
+    let context = test_store_context().await;
+    let store = &context.addr_store;
+    let addressbook = Addressbook {
+        id: "addr".to_owned(),
+        principal: "user".to_owned(),
+        displayname: None,
+        description: None,
+        deleted_at: None,
+        synctoken: 0,
+        push_topic: "topic".to_owned(),
+    };
+    store.insert_addressbook(addressbook).await.unwrap();
+    let card = |uid: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\n{uid}FN:x\r\nEND:VCARD\r\n");
+    let mut expected = vec![];
+    for (id, vcf, uid) in [
+        ("broken", "nothing".to_owned(), ""),
+        ("empty", card("UID:\r\n"), ""),
+        ("folded", card("UID:a\r\n b-c\r\n"), "ab-c"),
+        ("none", card(""), ""),
+    ] {
+        expected.push((id.to_owned(), vcf, uid.to_owned()));
+    }
+    for n in 0..1100 {
+        let (id, uid) = (format!("u{n:04}"), format!("uid-{n}"));
+        expected.push((id, card(&format!("UID:{uid}\r\n")), uid));
+    }
+    for (id, vcf, _) in &expected {
+        sqlx::query("INSERT INTO addressobjects (principal, addressbook_id, id, vcf) VALUES ('user', 'addr', ?, ?)")
+            .bind(id)
+            .bind(vcf)
+            .execute(&context.db)
+            .await
+            .unwrap();
+    }
+    // One that is known is not read again
+    sqlx::query("UPDATE addressobjects SET uid = 'known' WHERE id = 'u0001'")
+        .execute(&context.db)
+        .await
+        .unwrap();
+    expected[5].2 = "known".to_owned();
+
+    store.fill_uids().await.unwrap();
+
+    let sql = "SELECT id, vcf, uid FROM addressobjects ORDER BY id";
+    let stored: Vec<(String, String, String)> =
+        sqlx::query_as(sql).fetch_all(&context.db).await.unwrap();
+    assert_eq!(stored.len(), expected.len());
+    for (stored, expected) in stored.into_iter().zip(expected) {
+        assert_eq!(stored, expected);
+    }
+}
+
+/// All ways to write a contact store its UID
+#[tokio::test]
+async fn test_uid_is_stored() {
+    let context = test_store_context().await;
+    let store = &context.addr_store;
+    let addressbook = Addressbook {
+        id: "addr".to_owned(),
+        principal: "user".to_owned(),
+        displayname: None,
+        description: None,
+        deleted_at: None,
+        synctoken: 0,
+        push_topic: "topic".to_owned(),
+    };
+    store.insert_addressbook(addressbook.clone()).await.unwrap();
+    let card = |uid: &str| {
+        let vcf = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:x\r\nEND:VCARD\r\n");
+        AddressObject::from_vcf(vcf).unwrap()
+    };
+    sqlx::query("INSERT INTO principals (id, principal_type) VALUES ('bob', 'INDIVIDUAL')")
+        .execute(&context.db)
+        .await
+        .unwrap();
+    let shares = &context.share_store;
+    shares
+        .share_addressbook("user", "addr", "bob", Access::Write, None)
+        .await
+        .unwrap();
+    let uid = async |id: &str| -> Option<String> {
+        sqlx::query_scalar("SELECT uid FROM addressobjects WHERE id = ?")
+            .bind(id)
+            .fetch_one(&context.db)
+            .await
+            .unwrap()
+    };
+    let put = async |id: &str, object, overwrite| {
+        AddressbookWriteStore::put_object(store, "user", "addr", id, object, overwrite)
+            .await
+            .unwrap();
+    };
+    let sharee_put = async |id: &str, object| {
+        let conditions = Preconditions::default();
+        shares
+            .put_copy_address_object("user", "addr", "bob", id, object, conditions)
+            .await
+            .unwrap();
+    };
+    put("a", card("1"), false).await;
+    assert_eq!(uid("a").await.unwrap(), "1");
+    put("a", card("2"), true).await;
+    assert_eq!(uid("a").await.unwrap(), "2");
+    sharee_put("a", card("3")).await;
+    assert_eq!(uid("a").await.unwrap(), "3");
+    sharee_put("b", card("4")).await;
+    assert_eq!(uid("b").await.unwrap(), "4");
+    let import = vec![("c".to_owned(), card("5"))];
+    store
+        .import_addressbook(addressbook, import, true)
+        .await
+        .unwrap();
+    assert_eq!(uid("c").await.unwrap(), "5");
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO addressobjects (principal, addressbook_id, id, vcf, uid) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "58948f8b7343783831df27a0ebf22908fd331349a2fc89f08b46d01a6e62badd"
+}

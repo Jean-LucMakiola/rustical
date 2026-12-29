@@ -80,7 +80,14 @@ const OTHER_COLUMNS: &[(&str, &[&str])] = &[
     ),
     (
         "addressobjects",
-        &["addressbook_id", "id", "vcf", "updated_at", "deleted_at"],
+        &[
+            "addressbook_id",
+            "id",
+            "vcf",
+            "uid",
+            "updated_at",
+            "deleted_at",
+        ],
     ),
     (
         "addressobjectchangelog",

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rowid AS \"rowid!: i64\", vcf FROM addressobjects\n                    WHERE rowid > ? AND uid IS NULL ORDER BY rowid LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "name": "rowid!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "rowid"
+          }
+        }
+      },
+      {
+        "name": "vcf",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "vcf"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "44aba794aac0f4e876e989b1678e6fb84a5912aacb1c4fa044193c0b09a48c07"
+}
