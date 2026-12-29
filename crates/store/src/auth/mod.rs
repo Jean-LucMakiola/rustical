@@ -26,7 +26,24 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
     /// Inserts a principal and upserts it if `overwrite=true`.
     /// Ignores `Principal.membership` field which is instead managed
     /// via the `*_membership` methods.
+    /// `Principal.disabled` only counts for a new principal, overwriting never changes it.
     async fn insert_principal(&self, user: Principal, overwrite: bool) -> Result<(), Error>;
+
+    /// Disables a principal or enables it again. Returns [`Error::NotFound`] for no such principal.
+    ///
+    /// Nobody can act as a disabled principal: no sign-in to the frontend, and neither existing
+    /// sessions nor app tokens work. Nothing is deleted, so all of them work again once it is
+    /// enabled. For others nothing changes: what the principal shares stays available to them.
+    async fn set_principal_disabled(&self, id: &str, disabled: bool) -> Result<(), Error>;
+
+    /// The principal with this `id` if somebody may act as it: it exists and is not disabled.
+    /// Everything that signs somebody in has to use this instead of `get_principal`.
+    async fn get_enabled_principal(&self, id: &str) -> Result<Option<Principal>, Error> {
+        Ok(self
+            .get_principal(id)
+            .await?
+            .filter(|principal| !principal.disabled))
+    }
 
     /// Validates a password input for a principal.
     /// If the password input is correct returns `Ok(Some(principal))`.
@@ -35,7 +52,7 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
         user_id: &str,
         password_input: &str,
     ) -> Result<Option<Principal>, Error> {
-        let user: Principal = match self.get_principal(user_id).await? {
+        let user: Principal = match self.get_enabled_principal(user_id).await? {
             Some(user) => user,
             None => return Ok(None),
         };
@@ -67,11 +84,14 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
                 continue;
             }
             if password_auth::verify_password(token, app_token.token.as_ref()).is_ok() {
+                let Some(user) = self.get_enabled_principal(user_id).await? else {
+                    return Ok(None);
+                };
                 // Only bookkeeping: a failure to record the use must not reject a valid token.
                 if let Err(err) = self.touch_app_token(user_id, &app_token.id).await {
                     tracing::warn!("Could not record the use of an app token: {err}");
                 }
-                return self.get_principal(user_id).await;
+                return Ok(Some(user));
             }
         }
         Ok(None)

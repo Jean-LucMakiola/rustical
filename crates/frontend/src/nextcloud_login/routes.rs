@@ -78,6 +78,15 @@ pub async fn post_nextcloud_poll<AP: AuthenticationProvider>(
             return Ok(StatusCode::UNAUTHORIZED.into_response());
         }
         if let Some(response) = &flow.response {
+            // Disabled or removed since it approved the login
+            if auth_provider
+                .get_enabled_principal(&response.login_name)
+                .await?
+                .is_none()
+            {
+                flows.remove(&flow_id);
+                return Ok(StatusCode::UNAUTHORIZED.into_response());
+            }
             auth_provider
                 .add_app_token(
                     &response.login_name,

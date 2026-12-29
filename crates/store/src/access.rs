@@ -446,6 +446,7 @@ mod tests {
             principal_type: PrincipalType::Individual,
             password: None,
             memberships: memberships.iter().map(|&m| m.to_owned()).collect(),
+            disabled: false,
         }
     }
 

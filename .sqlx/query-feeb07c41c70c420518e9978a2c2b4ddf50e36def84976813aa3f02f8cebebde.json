@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT id, displayname, principal_type, password_hash, json_group_array(member_of) AS \"memberships: Json<Vec<Option<String>>>\"\n            FROM (SELECT * FROM principals WHERE id = ?) AS principals\n            LEFT JOIN memberships ON principals.id == memberships.principal\n            GROUP BY principals.id\n        ",
+  "query": "\n            SELECT id, displayname, principal_type, password_hash, disabled, json_group_array(member_of) AS \"memberships: Json<Vec<Option<String>>>\"\n            FROM (SELECT * FROM principals WHERE id = ?) AS principals\n            LEFT JOIN memberships ON principals.id == memberships.principal\n            GROUP BY principals.id\n        ",
   "describe": {
     "columns": [
       {
@@ -48,8 +48,19 @@
         }
       },
       {
-        "name": "memberships: Json<Vec<Option<String>>>",
+        "name": "disabled",
         "ordinal": 4,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "disabled"
+          }
+        }
+      },
+      {
+        "name": "memberships: Json<Vec<Option<String>>>",
+        "ordinal": 5,
         "type_info": "Text",
         "origin": "Expression"
       }
@@ -62,8 +73,9 @@
       true,
       false,
       true,
+      false,
       true
     ]
   },
-  "hash": "95dce97b2e3224c327690c36777e3ece84a9529551696198b745dd8c743c8a38"
+  "hash": "feeb07c41c70c420518e9978a2c2b4ddf50e36def84976813aa3f02f8cebebde"
 }

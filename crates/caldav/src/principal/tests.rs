@@ -69,6 +69,7 @@ async fn test_propfind() {
         principal_type: Individual,
         password: None,
         memberships: vec!["group".to_string()],
+        disabled: false,
     };
 
     let resource = PrincipalResource {

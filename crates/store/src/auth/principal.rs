@@ -29,6 +29,9 @@ pub struct Principal {
     pub password: Option<Secret<String>>,
     #[serde(default)]
     pub memberships: Vec<String>,
+    /// A disabled principal cannot sign in, see `AuthenticationProvider::set_principal_disabled`
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 impl Principal {

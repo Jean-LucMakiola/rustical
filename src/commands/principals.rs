@@ -67,6 +67,11 @@ pub struct RemoveArgs {
 }
 
 #[derive(Parser, Debug)]
+pub struct SetDisabledArgs {
+    pub id: String,
+}
+
+#[derive(Parser, Debug)]
 pub struct EditArgs {
     pub id: String,
     // This argument is just there so that we can create a user password in an integration test
@@ -99,6 +104,10 @@ pub enum PrincipalsCommand {
     Create(CreateArgs),
     Remove(RemoveArgs),
     Edit(EditArgs),
+    #[command(about = "Block sign-in, existing sessions and app tokens. Deletes nothing")]
+    Disable(SetDisabledArgs),
+    #[command(about = "Undo disable: sessions and app tokens work again")]
+    Enable(SetDisabledArgs),
     Membership(MembershipArgs),
     AppToken(AppTokenArgs),
 }
@@ -115,10 +124,11 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
         PrincipalsCommand::List => {
             for principal in principal_store.get_principals().await? {
                 println!(
-                    "{} (displayname={}) [{}]",
+                    "{} (displayname={}) [{}]{}",
                     principal.id,
                     principal.displayname.unwrap_or_default(),
-                    principal.principal_type
+                    principal.principal_type,
+                    if principal.disabled { " disabled" } else { "" }
                 );
             }
         }
@@ -155,6 +165,7 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
                         principal_type: principal_type.unwrap_or_default(),
                         password,
                         memberships: vec![],
+                        disabled: false,
                     },
                     overwrite,
                 )
@@ -164,6 +175,14 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
         PrincipalsCommand::Remove(RemoveArgs { id }) => {
             principal_store.remove_principal(&id).await?;
             println!("Principal {id} removed");
+        }
+        PrincipalsCommand::Disable(SetDisabledArgs { id }) => {
+            principal_store.set_principal_disabled(&id, true).await?;
+            println!("Principal {id} disabled");
+        }
+        PrincipalsCommand::Enable(SetDisabledArgs { id }) => {
+            principal_store.set_principal_disabled(&id, false).await?;
+            println!("Principal {id} enabled");
         }
         PrincipalsCommand::Edit(EditArgs {
             id,

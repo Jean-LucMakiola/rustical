@@ -38,6 +38,7 @@ pub async fn test_store_context() -> TestStoreContext {
                 memberships: vec![],
                 password: None,
                 principal_type: PrincipalType::Individual,
+                disabled: false,
             },
             false,
         )
@@ -77,6 +78,7 @@ async fn test_invalid_principal_id(
                         principal_type: PrincipalType::Individual,
                         password: None,
                         memberships: vec![],
+                        disabled: false,
                     },
                     false,
                 )
@@ -96,6 +98,7 @@ async fn test_invalid_principal_id(
                         principal_type: PrincipalType::Individual,
                         password: None,
                         memberships: vec![],
+                        disabled: false,
                     },
                     false,
                 )

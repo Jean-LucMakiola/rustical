@@ -259,6 +259,7 @@ async fn test_report_email_principal(
                 memberships: vec![],
                 password: None,
                 principal_type: PrincipalType::Individual,
+                disabled: false,
             },
             false,
         )

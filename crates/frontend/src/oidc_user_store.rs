@@ -39,6 +39,7 @@ impl<AP: AuthenticationProvider> UserStore for OidcUserStore<AP> {
                     principal_type: PrincipalType::default(),
                     password: None,
                     memberships: vec![],
+                    disabled: false,
                 },
                 false,
             )
@@ -52,6 +53,9 @@ impl<AP: AuthenticationProvider> UserStore for OidcUserStore<AP> {
         let Some(user) = self.0.get_principal(id).await? else {
             return Err(rustical_store::Error::NotFound);
         };
+        if user.disabled {
+            return Err(rustical_store::Error::PrincipalDisabled);
+        }
         for membership in memberships {
             if !user.memberships().contains(membership)
                 && let Err(err) = self.0.add_membership(id, membership).await

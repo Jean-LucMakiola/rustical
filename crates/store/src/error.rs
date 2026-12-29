@@ -27,6 +27,9 @@ pub enum Error {
     #[error(transparent)]
     CopyRule(#[from] crate::share::CopyRule),
 
+    #[error("This account is disabled")]
+    PrincipalDisabled,
+
     #[error("Invalid visibility levels")]
     InvalidVisibility,
 
@@ -53,6 +56,7 @@ impl Error {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::ReadOnly
             | Self::Forbidden
+            | Self::PrincipalDisabled
             | Self::CopyRule(crate::share::CopyRule::Level | crate::share::CopyRule::Class) => {
                 StatusCode::FORBIDDEN
             }

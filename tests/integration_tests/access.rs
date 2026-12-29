@@ -110,6 +110,7 @@ pub async fn add_principal(
                 principal_type,
                 password: None,
                 memberships: vec![],
+                disabled: false,
             },
             false,
         )

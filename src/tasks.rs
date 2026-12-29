@@ -115,6 +115,7 @@ mod tests {
             password: None,
             principal_type: rustical_store::auth::PrincipalType::Individual,
             memberships: Vec::new(),
+            disabled: false,
         };
         principal_store
             .insert_principal(principal, false)

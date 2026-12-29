@@ -29,6 +29,7 @@ struct PrincipalRow {
     principal_type: String,
     password_hash: Option<String>,
     memberships: Option<Json<Vec<Option<String>>>>,
+    disabled: bool,
 }
 
 impl TryFrom<PrincipalRow> for Principal {
@@ -46,6 +47,7 @@ impl TryFrom<PrincipalRow> for Principal {
                 .into_iter()
                 .flatten()
                 .collect(),
+            disabled: value.disabled,
         })
     }
 }
@@ -82,7 +84,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         let result: Result<Vec<Principal>, Error> = sqlx::query_as!(
             PrincipalRow,
             r#"
-            SELECT id, displayname, principal_type, password_hash, json_group_array(member_of) AS "memberships: Json<Vec<Option<String>>>"
+            SELECT id, displayname, principal_type, password_hash, disabled, json_group_array(member_of) AS "memberships: Json<Vec<Option<String>>>"
             FROM principals
             LEFT JOIN memberships ON principals.id == memberships.principal
             GROUP BY principals.id
@@ -102,7 +104,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         let row= sqlx::query_as!(
             PrincipalRow,
             r#"
-            SELECT id, displayname, principal_type, password_hash, json_group_array(member_of) AS "memberships: Json<Vec<Option<String>>>"
+            SELECT id, displayname, principal_type, password_hash, disabled, json_group_array(member_of) AS "memberships: Json<Vec<Option<String>>>"
             FROM (SELECT * FROM principals WHERE id = ?) AS principals
             LEFT JOIN memberships ON principals.id == memberships.principal
             GROUP BY principals.id
@@ -184,7 +186,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         sqlx::query!(
             r#"
             INSERT INTO principals
-            (id, displayname, principal_type, password_hash) VALUES (?, ?, ?, ?)
+            (id, displayname, principal_type, password_hash, disabled) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 (displayname, principal_type, password_hash)
                 = (excluded.displayname, excluded.principal_type, excluded.password_hash)
@@ -192,11 +194,28 @@ impl AuthenticationProvider for SqlitePrincipalStore {
             user.id,
             user.displayname,
             principal_type,
-            password
+            password,
+            user.disabled
         )
         .execute(&self.db)
         .await
         .map_err(crate::Error::from)?;
+        Ok(())
+    }
+
+    #[instrument]
+    async fn set_principal_disabled(&self, id: &str, disabled: bool) -> Result<(), Error> {
+        let result = sqlx::query!(
+            r#"UPDATE principals SET disabled = ? WHERE id = ?"#,
+            disabled,
+            id
+        )
+        .execute(&self.db)
+        .await
+        .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::NotFound);
+        }
         Ok(())
     }
 

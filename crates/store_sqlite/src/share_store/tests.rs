@@ -18,6 +18,7 @@ async fn principal(context: &TestStoreContext, id: &str, principal_type: Princip
                 principal_type,
                 password: None,
                 memberships: vec![],
+                disabled: false,
             },
             false,
         )

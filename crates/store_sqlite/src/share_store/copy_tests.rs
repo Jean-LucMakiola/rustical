@@ -108,6 +108,7 @@ async fn setup() -> TestStoreContext {
                 principal_type: PrincipalType::Individual,
                 password: None,
                 memberships: vec![],
+                disabled: false,
             },
             false,
         )
@@ -155,6 +156,7 @@ async fn share_with(context: &TestStoreContext, sharee: &str) {
                 principal_type: PrincipalType::Individual,
                 password: None,
                 memberships: vec![],
+                disabled: false,
             },
             false,
         )

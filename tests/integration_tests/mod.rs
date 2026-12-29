@@ -80,6 +80,7 @@ async fn test_ping(
 mod access;
 mod caldav;
 mod carddav;
+mod disabled;
 mod push;
 mod push_registration;
 mod sharing;

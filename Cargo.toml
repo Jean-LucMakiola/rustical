@@ -143,6 +143,9 @@ similar-asserts.workspace = true
 tempfile = "3.27"
 reqwest = { workspace = true, features = ["cookies", "form"] }
 figment = { version = "0.10", features = ["env", "toml", "test"] }
+openidconnect.workspace = true
+rsa = { version = "0.9", features = ["pem"] }
+serde_json.workspace = true
 
 [dependencies]
 rustical_store.workspace = true

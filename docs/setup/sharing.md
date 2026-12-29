@@ -166,6 +166,30 @@ rustical principals edit bob --remove-email
 
 `add` for an existing share changes its access. `remove` takes the id, not the address.
 
+### Disabling a user
+
+```sh
+rustical principals disable bob
+rustical principals enable bob
+```
+
+A disabled user cannot sign in: not on the web, whether with a password or through the identity
+provider, and not with an app token. This also ends what is signed in already, from the next request
+on. Nothing is deleted. Once the user is enabled again, the same app tokens work, and so do web
+sessions that have not expired in the meantime. Apps report a wrong password while the user is
+disabled and keep their data.
+
+| | While the user is disabled |
+|---|---|
+| What they share with others | Stays. The others can use it as before |
+| What others share with them | Stays, they just cannot reach it. New shares are possible |
+| A disabled group | Nobody signs in as the group (`alice$group.team`). Members keep using what it owns |
+| [WebDAV Push](https://github.com/bitfireAT/webdav-push/) | Messages without content still arrive until the subscription expires |
+
+Shares stay because the others rely on them, and because an account that only owns shared calendars
+and that nobody can sign in to is useful by itself. To take something away from the others, end
+the share.
+
 ### Removing a user
 
 `rustical principals remove <user>` is refused while the user still owns calendars or address

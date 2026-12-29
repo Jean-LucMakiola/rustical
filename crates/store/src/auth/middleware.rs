@@ -74,7 +74,7 @@ where
         Box::pin(async move {
             if let Some(session) = request.extensions().get::<Session>()
                 && let Ok(Some(user_id)) = session.get::<String>("user").await
-                && let Ok(Some(user)) = ap.get_principal(&user_id).await
+                && let Ok(Some(user)) = ap.get_enabled_principal(&user_id).await
             {
                 request.extensions_mut().insert(user);
             }
@@ -101,7 +101,8 @@ where
                     // Make sure user is authorized to impersonate another principal
                     if let Some(impersonating) = impersonating {
                         if user.memberships().contains(&impersonating)
-                            && let Ok(Some(impersonating)) = ap.get_principal(impersonating).await
+                            && let Ok(Some(impersonating)) =
+                                ap.get_enabled_principal(impersonating).await
                         {
                             request.extensions_mut().insert(impersonating);
                         }

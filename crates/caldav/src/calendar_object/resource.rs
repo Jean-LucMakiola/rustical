@@ -205,6 +205,7 @@ END:VCALENDAR"
                     principal_type: rustical_store::auth::PrincipalType::Individual,
                     password: None,
                     memberships: vec![],
+                    disabled: false,
                 },
                 &CalendarObjectPropWrapperName::CalendarObject(
                     CalendarObjectPropName::CalendarData(CalendarData {
