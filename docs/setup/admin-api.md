@@ -78,10 +78,11 @@ If it has to be a port, use one that is not published, in a network that only th
 ## Use it
 
 ```sh
-curl --unix-socket /run/rustical-admin/socket \
-  -H "Authorization: Bearer $(cat /etc/rustical/admin-secret)" \
-  http://localhost/v1/accounts/alice
+sed 's/^/Authorization: Bearer /' /etc/rustical/admin-secret |
+  curl --unix-socket /run/rustical-admin/socket -H @- http://localhost/v1/accounts/alice
 ```
+
+The pipe keeps the secret out of the list of processes.
 
 [`openapi.json`](https://github.com/jean-lucmakiola/rustical/blob/hortula/crates/admin_api/openapi.json)
 describes all requests and answers, in OpenAPI 3.0. Clients can be generated from it, for Go with

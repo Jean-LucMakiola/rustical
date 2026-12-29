@@ -635,7 +635,7 @@ impl AddressbookReadStore for SqliteAddressbookStore {
 
 #[async_trait]
 impl AddressbookWriteStore for SqliteAddressbookStore {
-    #[instrument]
+    #[instrument(skip(addressbook))]
     async fn update_addressbook(
         &self,
         principal: &str,
@@ -647,7 +647,7 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
         Self::update_addressbook_impl(&self.db, principal, id, &addressbook).await
     }
 
-    #[instrument]
+    #[instrument(skip(addressbook), fields(principal = addressbook.principal, id = addressbook.id))]
     async fn insert_addressbook(
         &self,
         addressbook: Addressbook,

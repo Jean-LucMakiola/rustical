@@ -150,7 +150,7 @@ impl SqliteAddressbookStore {
         }
     }
 
-    #[instrument]
+    #[instrument(skip(calendar))]
     pub async fn insert_birthday_calendar_impl<'e, E: Executor<'e, Database = Sqlite>>(
         executor: E,
         calendar: &Calendar,
@@ -236,7 +236,7 @@ impl SqliteAddressbookStore {
         .map_err(Into::into)
     }
 
-    #[instrument]
+    #[instrument(skip(calendar))]
     async fn update_birthday_calendar_impl<'e, E: Executor<'e, Database = Sqlite>>(
         executor: E,
         principal: &str,
@@ -392,7 +392,7 @@ impl CalendarReadStore for SqliteAddressbookStore {
 
 #[async_trait]
 impl CalendarWriteStore for SqliteAddressbookStore {
-    #[instrument]
+    #[instrument(skip(calendar))]
     async fn update_calendar(
         &self,
         principal: &str,
@@ -409,7 +409,7 @@ impl CalendarWriteStore for SqliteAddressbookStore {
         Self::update_birthday_calendar_impl(&self.db, principal, &calendar).await
     }
 
-    #[instrument]
+    #[instrument(skip(calendar))]
     async fn insert_calendar(&self, calendar: Calendar) -> Result<(), Error> {
         Self::insert_birthday_calendar_impl(&self.db, &calendar).await
     }

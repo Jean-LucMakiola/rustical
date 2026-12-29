@@ -1007,7 +1007,7 @@ impl CalendarReadStore for SqliteCalendarStore {
 
 #[async_trait]
 impl CalendarWriteStore for SqliteCalendarStore {
-    #[instrument]
+    #[instrument(skip(calendar), fields(principal = calendar.principal, id = calendar.id))]
     async fn insert_calendar(&self, calendar: Calendar) -> Result<(), Error> {
         let mut tx = self
             .db
@@ -1023,7 +1023,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(calendar))]
     async fn update_calendar(
         &self,
         principal: &str,

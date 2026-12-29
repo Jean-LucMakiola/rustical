@@ -46,7 +46,8 @@ impl Setup {
             .env("RUSTICAL_DATA_STORE__SQLITE__DB_URL", self.path("db"))
             .env("RUSTICAL_HTTP__BIND", self.unix("public"))
             .envs(variables.iter().copied())
-            .stdin(Stdio::null());
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
         command
     }
 
@@ -66,11 +67,7 @@ impl Setup {
     }
 
     async fn start(&self, mut command: Command) -> Server {
-        let child = command
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let child = command.stderr(Stdio::null()).spawn().unwrap();
         let mut server = Server(child);
         // Also starts to listen last
         for _ in 0..200 {
@@ -96,13 +93,7 @@ impl Setup {
 
     /// What it writes when it refuses to start
     fn refused(&self, mut command: Command) -> String {
-        let mut child = Server(
-            command
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
+        let mut child = Server(command.stderr(Stdio::piped()).spawn().unwrap());
         for _ in 0..200 {
             if let Some(status) = child.0.try_wait().unwrap() {
                 assert!(!status.success());
@@ -206,6 +197,61 @@ async fn test_tcp() {
     panic!("still running");
 }
 
+/// Not even in the messages of the database, which say what they were part of
+#[tokio::test]
+async fn test_no_names_in_the_log() {
+    let setup = Setup::new();
+    let mut command = setup.admin(&setup.unix("admin"));
+    command.env("RUST_LOG", "debug,sqlx=trace");
+    command.stdout(std::fs::File::create(setup.path("log")).unwrap());
+    let server = setup.start(command).await;
+    let admin = socket(&setup.path("admin"));
+    let named = r#"{"displayname": "CANARY", "components": ["VEVENT"]}"#;
+    let mut secret = String::new();
+    for (method, path, body) in [
+        (Method::PUT, "", r#"{"displayname": "CANARY"}"#),
+        (Method::POST, "/app-tokens", r#"{"name": "CANARY"}"#),
+        (Method::PUT, "/collections/calendar/cal", named),
+        (
+            Method::PATCH,
+            "/collections/calendar/cal",
+            r#"{"displayname": "CANARY"}"#,
+        ),
+        (
+            Method::PUT,
+            "/collections/addressbook/book",
+            r#"{"displayname": "CANARY"}"#,
+        ),
+        (
+            Method::PATCH,
+            "/collections/addressbook/book",
+            r#"{"displayname": "CANARY"}"#,
+        ),
+        (Method::GET, "/collections", ""),
+        (Method::GET, "/app-tokens", ""),
+    ] {
+        let answer = setup
+            .call(&admin, method, &format!("{ACCOUNT}{path}"), body)
+            .await;
+        assert!(answer.status().is_success(), "{path}");
+        let answer = answer.text().await.unwrap();
+        if let Some((_, rest)) = answer.split_once(r#""secret":""#) {
+            rest.split('"').next().unwrap().clone_into(&mut secret);
+        }
+    }
+    drop(server);
+    let log = std::fs::read_to_string(setup.path("log")).unwrap();
+    assert!(
+        log.contains("insert_principal") && log.contains("INSERT INTO"),
+        "{log}"
+    );
+    assert!(!secret.is_empty());
+    for hidden in ["CANARY", &secret, &setup.secret] {
+        let line = log.lines().find(|line| line.contains(hidden));
+        assert!(line.is_none(), "{}", line.unwrap());
+    }
+}
+
 #[tokio::test]
 async fn test_off_by_default() {
     let setup = Setup::new();
@@ -229,6 +275,8 @@ fn test_refuses_to_start() {
         (Some(" \n"), "it is empty"),
         (Some(short), "shorter than 32"),
         (Some(&"a".repeat(40)), "too few different"),
+        (Some(&"password".repeat(4)), "repeats itself"),
+        (Some(&"correct-horse".repeat(3)[..36]), "repeats itself"),
         (None, "Cannot read"),
     ] {
         let file = setup.path("secret");

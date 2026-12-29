@@ -45,6 +45,11 @@ impl AdminSecret {
         if different.len() < MIN_DIFFERENT {
             bail!("it repeats too few different characters");
         }
+        let secret = secret.as_bytes();
+        // Also if the last time is cut off
+        if (1..=secret.len() / 2).any(|n| secret[n..] == secret[..secret.len() - n]) {
+            bail!("it repeats itself");
+        }
         Ok(Self(Sha256::digest(secret).into()))
     }
 
@@ -71,6 +76,7 @@ mod tests {
             short,
             &"a".repeat(64),
             &"abcabc".repeat(10),
+            &"password".repeat(4),
             &format!("{} {}", random(), random()),
             &format!("{}ü", random()),
         ] {

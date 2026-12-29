@@ -231,7 +231,8 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         self.remove_principal_impl(id, true).await
     }
 
-    #[instrument]
+    // Names of people, devices and collections stay out of the log, here and in the other stores
+    #[instrument(skip(user), fields(id = user.id))]
     async fn insert_principal(
         &self,
         user: Principal,
@@ -339,7 +340,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(())
     }
 
-    #[instrument(skip(token))]
+    #[instrument(skip(name, token))]
     async fn add_app_token(
         &self,
         user_id: &str,
