@@ -16,6 +16,7 @@ nav = [
   { "Client Setup" = "setup/client.md" },
   { "Sharing" = "setup/sharing.md" },
   { "OpenID Connect" = "setup/oidc.md" },
+  { "Admin API" = "setup/admin-api.md" },
   { "Developers" = [
     "developers/index.md",
     { "Relevant RFCs" = [

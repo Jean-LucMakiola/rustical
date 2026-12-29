@@ -8,10 +8,24 @@ Hortula. The aim is to have none of this left once upstream has it.
 | `main` | Upstream, unchanged |
 | `feat/sharing` | Sharing, based on [#287](https://github.com/lennart-k/rustical/pull/287) by Thomas Steinbach, and the fixes it needs. Meant for upstream, so nothing specific to Hortula belongs here |
 | `fix/*` | Single fixes offered upstream |
+| `feat/admin-api` | Disabling users, and the [admin API](docs/setup/admin-api.md) for the service that manages accounts. Cut from `hortula`. The commits about disabling and deleting users come first and do not need the rest, so they can be offered upstream on their own |
 | `hortula` | What runs: `feat/sharing`, this file and the image build |
 
 How sharing works: [for users and administrators](docs/setup/sharing.md),
 [for developers](docs/developers/sharing.md).
+
+## Admin API
+
+[How to switch it on and use it](docs/setup/admin-api.md). It lives in `crates/admin_api`, and
+`src/admin_api.rs` gives it its listener. It is never part of the router in `src/app.rs`.
+
+- `crates/admin_api/openapi.json` is written by hand. Every request in
+  `tests/integration_tests/admin_api` is compared with it, and `contract.rs` fails if it describes
+  something that never happens. So change it together with the code.
+- A renamed or removed field, path or error code breaks the service that uses it. Add instead, or
+  start a `/v2`.
+- An image without the admin API refuses to start with an `[admin_api]` section or the environment
+  variables for it, as with every setting it does not know.
 
 ## Image
 
@@ -43,7 +57,9 @@ force-pushed.
 2. If both sides changed queries, rebuild the files in `.sqlx`.
 3. Look at every new route that reads or writes calendar objects or contacts. It has to go through
    `rustical_store::shared`, or it shows private items to everyone. The compiler does not notice.
-4. Run the tests, merge into `hortula`, push.
-5. Start the image with a copy of a real database before it replaces the running one.
+4. Look at every new way to sign in. It has to use `get_enabled_principal`, or a disabled user gets
+   in. Add it to `tests/integration_tests/disabled.rs`.
+5. Run the tests, merge into `hortula`, push.
+6. Start the image with a copy of a real database before it replaces the running one.
 
 Security releases go first: merge, test, deploy, whatever else is in progress.
