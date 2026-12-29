@@ -5,7 +5,10 @@ mod tests {
         tests::{TestStoreContext, test_store_context},
     };
     use rstest::rstest;
-    use rustical_store::auth::AuthenticationProvider;
+    use rustical_store::{
+        Error, Secret,
+        auth::{AuthenticationProvider, PrincipalType, PrincipalUpdate},
+    };
     use sqlx::{SqlitePool, migrate::Migrator};
 
     async fn last_used(store: &SqlitePrincipalStore) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -151,5 +154,73 @@ mod tests {
         assert_eq!(tokens.len(), 1);
         assert_eq!(tokens[0].name, "old");
         assert_eq!(tokens[0].last_used, None);
+    }
+
+    /// Each value on its own, and none changes another one
+    #[rstest]
+    #[tokio::test]
+    async fn test_update_principal(
+        #[from(test_store_context)]
+        #[future]
+        context: TestStoreContext,
+    ) {
+        let store = context.await.principal_store;
+        let secret = |text: &str| Some(Secret::from(text.to_owned()));
+        let mut expected = (None, PrincipalType::Individual, None, false);
+        for update in [
+            PrincipalUpdate {
+                password: Some(secret("hash")),
+                ..Default::default()
+            },
+            PrincipalUpdate {
+                displayname: Some("Name".to_owned()),
+                ..Default::default()
+            },
+            PrincipalUpdate {
+                disabled: Some(true),
+                ..Default::default()
+            },
+            PrincipalUpdate {
+                principal_type: Some(PrincipalType::Room),
+                ..Default::default()
+            },
+            PrincipalUpdate::default(),
+            PrincipalUpdate {
+                password: Some(None),
+                ..Default::default()
+            },
+            PrincipalUpdate {
+                displayname: Some("Other".to_owned()),
+                principal_type: Some(PrincipalType::Individual),
+                password: Some(secret("other")),
+                disabled: Some(false),
+            },
+        ] {
+            if let Some(displayname) = &update.displayname {
+                expected.0 = Some(displayname.clone());
+            }
+            if let Some(principal_type) = &update.principal_type {
+                expected.1 = principal_type.clone();
+            }
+            if let Some(password) = &update.password {
+                expected.2 = password.clone().map(Secret::into_inner);
+            }
+            expected.3 = update.disabled.unwrap_or(expected.3);
+            store.update_principal("user", update).await.unwrap();
+            let user = store.get_principal("user").await.unwrap().unwrap();
+            let stored = (
+                user.displayname,
+                user.principal_type,
+                user.password.map(Secret::into_inner),
+                user.disabled,
+            );
+            assert_eq!(stored, expected);
+        }
+        assert!(matches!(
+            store
+                .update_principal("nobody", PrincipalUpdate::default())
+                .await,
+            Err(Error::NotFound)
+        ));
     }
 }

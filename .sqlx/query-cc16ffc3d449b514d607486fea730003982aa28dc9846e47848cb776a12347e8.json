@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE principals\n            SET displayname = coalesce(?, displayname),\n                principal_type = coalesce(?, principal_type),\n                password_hash = iif(?, ?, password_hash),\n                disabled = coalesce(?, disabled)\n            WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "cc16ffc3d449b514d607486fea730003982aa28dc9846e47848cb776a12347e8"
+}

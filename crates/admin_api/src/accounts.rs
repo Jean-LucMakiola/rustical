@@ -146,6 +146,7 @@ pub async fn update(
     let update = PrincipalUpdate {
         displayname: displayname.clone(),
         disabled: enabled.map(|enabled| !enabled),
+        ..Default::default()
     };
     match state.principals.update_principal(&id, update).await {
         Ok(()) => {}

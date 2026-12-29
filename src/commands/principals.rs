@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 use password_hash::phc::SaltString;
 use rustical_store::{
     Secret, ShareStore,
-    auth::{AuthenticationProvider, Principal, PrincipalType},
+    auth::{AuthenticationProvider, Principal, PrincipalType, PrincipalUpdate},
 };
 
 fn prompt_password_or_read_stdio() -> anyhow::Result<String> {
@@ -243,14 +243,10 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
             email,
             remove_email,
         }) => {
-            let mut principal = principal_store
-                .get_principal(&id)
-                .await?
-                .unwrap_or_else(|| panic!("Principal {id} does not exist"));
-
-            if remove_password {
-                principal.password = None;
-            }
+            assert!(
+                principal_store.get_principal(&id).await?.is_some(),
+                "Principal {id} does not exist"
+            );
 
             let password = if let Some(pass) = for_testing_password_from_arg {
                 Some(pass)
@@ -268,17 +264,14 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
                         .to_string(),
                 )
             });
-            if password.is_some() {
-                principal.password = password;
-            }
-
-            if name.is_some() {
-                principal.displayname = name;
-            }
-            if let Some(principal_type) = principal_type {
-                principal.principal_type = principal_type;
-            }
-            principal_store.insert_principal(principal, true).await?;
+            // Only what was asked for: the server may have changed the rest since the prompt
+            let update = PrincipalUpdate {
+                displayname: name,
+                principal_type,
+                password: (remove_password || password.is_some()).then_some(password),
+                disabled: None,
+            };
+            principal_store.update_principal(&id, update).await?;
             if email.is_some() || remove_email {
                 share_store
                     .set_principal_email(&id, email.as_deref())

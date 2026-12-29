@@ -259,6 +259,40 @@ async fn test_no_names_in_the_log() {
     }
 }
 
+/// The command line writes only what it was asked to, however long somebody types the password
+#[tokio::test]
+async fn test_renamed_while_edited() {
+    let setup = Setup::new();
+    let _server = setup.start(setup.admin(&setup.unix("admin"))).await;
+    let admin = socket(&setup.path("admin"));
+    let old = r#"{"displayname": "Old"}"#;
+    setup.call(&admin, Method::PUT, ACCOUNT, old).await;
+    let mut edit = Command::new(env!("CARGO_BIN_EXE_rustical"))
+        .args(["principals", "edit", "ann", "--password"])
+        .env_clear()
+        .env("CONFIG_FILE", setup.path("none.toml"))
+        .env("RUSTICAL_DATA_STORE__SQLITE__DB_URL", setup.path("db"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // It now waits for the password
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let new = r#"{"displayname": "New"}"#;
+    let renamed = setup.call(&admin, Method::PATCH, ACCOUNT, new).await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let typed = uuid::Uuid::new_v4().to_string();
+    let mut stdin = edit.stdin.take().unwrap();
+    stdin.write_all(typed.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(edit.wait().unwrap().success());
+    let account = setup.call(&admin, Method::GET, ACCOUNT, "").await;
+    assert_eq!(
+        account.text().await.unwrap(),
+        r#"{"id":"ann","displayname":"New","enabled":true}"#
+    );
+}
+
 #[tokio::test]
 async fn test_off_by_default() {
     let setup = Setup::new();

@@ -38,6 +38,9 @@ pub struct Principal {
 #[derive(Debug, Clone, Default)]
 pub struct PrincipalUpdate {
     pub displayname: Option<String>,
+    pub principal_type: Option<PrincipalType>,
+    /// `Some(None)` removes the password
+    pub password: Option<Option<Secret<String>>>,
     pub disabled: Option<bool>,
 }
 
