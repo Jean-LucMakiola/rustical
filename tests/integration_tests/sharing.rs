@@ -14,7 +14,7 @@ use axum::extract::Request;
 use headers::{Authorization, HeaderMapExt};
 use http::{HeaderMap, StatusCode};
 use rstest::rstest;
-use rustical_store::auth::{AuthenticationProvider, PrincipalType};
+use rustical_store::auth::{AuthenticationProvider, PrincipalType, PrincipalUpdate};
 use rustical_store::shared::Policy;
 use rustical_store::{Access, ShareStore};
 use rustical_store_sqlite::tests::{TestStoreContext, test_store_context};
@@ -1926,12 +1926,102 @@ mod frontend {
         assert!(!page.body.contains("/shares"), "{}", page.body);
     }
 
+    /// Where people meet each other they see names, and a new one at once
+    #[rstest]
+    #[tokio::test]
+    async fn test_names_instead_of_ids() {
+        let (context, app) = setup().await;
+        context
+            .principal_store
+            .add_membership("user", "group.team")
+            .await
+            .unwrap();
+        context
+            .share_store
+            .share_calendar("user", "cal", "other", Access::Read, Some("user"))
+            .await
+            .unwrap();
+        for round in ["1", "2"] {
+            for id in ["user", "bob", "erin", "group.team"] {
+                let update = PrincipalUpdate {
+                    displayname: Some(format!("<{id}> {round}")),
+                    ..Default::default()
+                };
+                context
+                    .principal_store
+                    .update_principal(id, update)
+                    .await
+                    .unwrap();
+            }
+            let name = |id: &str| format!("&#60;{id}&#62; {round}");
+            let shows = |page: &Answer, texts: &[String]| {
+                for text in texts {
+                    assert!(page.body.contains(text), "no {text}: {}", page.body);
+                }
+            };
+
+            // The owner
+            let page = ok(&app, "GET", "/frontend/user/user/calendar/cal", USER, "").await;
+            shows(&page, &[format!("{}/", name("user"))]);
+            let page = ok(&app, "GET", SHARES, USER, "").await;
+            let members = format!("Members now: {}, {}", name("erin"), name("user"));
+            shows(
+                &page,
+                &[
+                    format!("Sharing {}/", name("user")),
+                    format!("{} (bob)", name("bob")),
+                    format!("{} (group.team)", name("group.team")),
+                    members.clone(),
+                ],
+            );
+            let preview = call(
+                &app,
+                "POST",
+                &format!("{SHARES}/preview"),
+                Some(USER),
+                SAME_SITE,
+                "sharee=group.team&access=read",
+            )
+            .await;
+            shows(&preview, &[format!("Share {}/", name("user")), members]);
+
+            // The others: the page and what apps get
+            let shared_by = format!(r#"Shared by <span title="user">{}</span>"#, name("user"));
+            let page = ok(&app, "GET", "/frontend/user/bob/sharing", BOB, "").await;
+            assert_eq!(page.body.matches(&shared_by).count(), 2, "{}", page.body);
+            let page = ok(&app, "GET", "/frontend/user/erin/sharing", ERIN, "").await;
+            shows(&page, &[format!("{}/", name("group.team")), shared_by]);
+            for (dav, collection) in [("caldav", BOB_CAL), ("carddav", BOB_BOOK)] {
+                let props = r#"<propfind xmlns="DAV:"><prop><owner/></prop></propfind>"#;
+                let owner = format!("/{dav}/principal/user/");
+                let answer = ok(&app, "PROPFIND", collection, BOB, props).await;
+                shows(&answer, &[format!("<href>{owner}</href>")]);
+                let props = r#"<propfind xmlns="DAV:"><prop><displayname/></prop></propfind>"#;
+                let answer = call(
+                    &app,
+                    "PROPFIND",
+                    owner.trim_end_matches('/'),
+                    Some(BOB),
+                    &[("Depth", "0")],
+                    props,
+                );
+                let shown = format!("<displayname>&lt;user&gt; {round}</displayname>");
+                shows(&answer.await, &[shown]);
+            }
+        }
+    }
+
     #[rstest]
     #[tokio::test]
     async fn test_shared_with_me() {
         let (context, app) = setup().await;
         let page = ok(&app, "GET", "/frontend/user/bob/sharing", BOB, "").await;
-        assert!(page.body.contains("Shared by user"), "{}", page.body);
+        assert!(
+            page.body
+                .contains("Shared by <span title=\"user\">user</span>"),
+            "{}",
+            page.body
+        );
         assert!(!page.body.contains("objects"), "no object counts or sizes");
 
         // The owner's color is unchecked: only a hex color reaches the page
@@ -1993,7 +2083,7 @@ mod frontend {
         .await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
         let page = ok(&app, "GET", "/frontend/user/erin/sharing", ERIN, "").await;
-        assert!(page.body.contains("group.team/"), "{}", page.body);
+        assert!(page.body.contains("group.team display/"), "{}", page.body);
         let answer = call(
             &app,
             "POST",

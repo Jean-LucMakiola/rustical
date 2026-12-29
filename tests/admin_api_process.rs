@@ -214,6 +214,7 @@ async fn test_no_names_in_the_log() {
     let mut secret = String::new();
     for (method, path, body) in [
         (Method::PUT, "", r#"{"displayname": "CANARY"}"#),
+        (Method::PATCH, "", r#"{"displayname": "CANARY"}"#),
         (Method::POST, "/app-tokens", r#"{"name": "CANARY"}"#),
         (Method::PUT, "/collections/calendar/cal", named),
         (
@@ -246,7 +247,9 @@ async fn test_no_names_in_the_log() {
     drop(server);
     let log = std::fs::read_to_string(setup.path("log")).unwrap();
     assert!(
-        log.contains("insert_principal") && log.contains("INSERT INTO"),
+        log.contains("insert_principal")
+            && log.contains("update_principal")
+            && log.contains("INSERT INTO"),
         "{log}"
     );
     assert!(!secret.is_empty());

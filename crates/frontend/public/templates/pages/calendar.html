@@ -6,7 +6,7 @@
 {% block content %}
 {% let name = calendar.meta.displayname.to_owned().unwrap_or(calendar.id.to_owned()) %}
 <h1>
-  {{ calendar.principal }}/{{ name }}
+  {{ owner_name }}/{{ name }}
   {% for comp in calendar.components %}
     <span class="chip">{{ comp }}</span>
   {% endfor %}

@@ -1,7 +1,7 @@
 {% extends "layouts/default.html" %}
 
 {% block content %}
-<h1>Share {{ owner }}/{{ displayname }}?</h1>
+<h1>Share {{ owner_name }}/{{ displayname }}?</h1>
 <p>
   With <strong>{{ input }}</strong>,
   {% if access == Access::Write %}read and write{% else %}read only{% endif %}.

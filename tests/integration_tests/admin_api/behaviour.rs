@@ -108,6 +108,7 @@ async fn test_names() {
     for name in ["", " ", "a\nb", "\u{0}", "\u{fffe}", &too_long] {
         let body = || Some(json!({"displayname": name}));
         invalid(admin.call("PUT", "/v1/accounts/new", body()).await, name);
+        invalid(admin.call("PATCH", OWNER, body()).await, name);
         invalid(
             admin
                 .call(
@@ -389,6 +390,66 @@ async fn test_collections() {
 }
 
 /// Without the choice nothing at all is deleted, with it everything
+#[tokio::test]
+async fn test_update_account() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    admin.ok("PUT", ANN, Some(json!({}))).await;
+    // Each of the two leaves the other one as it is, also for a disabled account
+    for (body, displayname, enabled) in [
+        (json!({"displayname": "Ann"}), "Ann", true),
+        (json!({"enabled": false}), "Ann", false),
+        (json!({"displayname": "Ann Ö. 🌱"}), "Ann Ö. 🌱", false),
+        (json!({"enabled": true}), "Ann Ö. 🌱", true),
+        (
+            json!({"displayname": "Anna", "enabled": false}),
+            "Anna",
+            false,
+        ),
+    ] {
+        let ann = json!({"id": "ann", "displayname": displayname, "enabled": enabled});
+        assert_eq!(admin.ok("PATCH", ANN, Some(body)).await, ann);
+        assert_eq!(admin.ok("GET", ANN, None).await, ann);
+    }
+    for body in [
+        json!({}),
+        json!({"displayname": null}),
+        json!({"displayname": null, "enabled": true}),
+        json!({"displayname": "Other", "enabled": null}),
+        json!({"displayname": "", "enabled": true}),
+        json!({"displayname": "Other", "password": "x"}),
+    ] {
+        let answer = admin.call("PATCH", ANN, Some(body.clone())).await;
+        assert_eq!(answer.error(), (400, "invalid_request"), "{body}");
+    }
+    assert_eq!(
+        admin.ok("GET", ANN, None).await,
+        json!({"id": "ann", "displayname": "Anna", "enabled": false})
+    );
+    let name = Some(json!({"displayname": "Nobody"}));
+    let answer = admin.call("PATCH", "/v1/accounts/nobody", name).await;
+    assert_eq!(answer.error(), (404, "account_not_found"));
+}
+
+/// A new name must not enable an account that is disabled at the same moment, nor must the name
+/// get lost
+#[tokio::test(flavor = "multi_thread")]
+async fn test_rename_while_disabled() {
+    let context = test_store_context().await;
+    let admin = Admin::new(&context);
+    admin.ok("PUT", ANN, Some(json!({}))).await;
+    for n in 0..200 {
+        let (displayname, enabled) = (format!("Ann {n}"), n % 2 == 1);
+        let rename = admin.ok("PATCH", ANN, Some(json!({"displayname": displayname})));
+        let disable = admin.ok("PATCH", ANN, Some(json!({"enabled": enabled})));
+        tokio::join!(rename, disable);
+        assert_eq!(
+            admin.ok("GET", ANN, None).await,
+            json!({"id": "ann", "displayname": displayname, "enabled": enabled})
+        );
+    }
+}
+
 /// The app of the owner may change something else at the same moment
 #[tokio::test(flavor = "multi_thread")]
 async fn test_rename_changes_nothing_else() {
@@ -734,6 +795,7 @@ async fn test_answers_of_simultaneous_changes() {
         .await;
     for (uri, property, values) in [
         (ANN, "enabled", [json!(true), json!(false)]),
+        (ANN, "displayname", [json!("Ann"), json!("Anna")]),
         (&share, "access", [json!("read"), json!("write")]),
     ] {
         let patch = async |value: &Value| {

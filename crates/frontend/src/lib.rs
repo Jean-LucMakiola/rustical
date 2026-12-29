@@ -64,7 +64,7 @@ pub fn frontend_router<
         )
         // Calendar
         .route("/{user}/calendar", get(route_calendars::<CS>))
-        .route("/{user}/calendar/{calendar}", get(route_calendar::<CS>))
+        .route("/{user}/calendar/{calendar}", get(route_calendar::<AP, CS>))
         .route(
             "/{user}/calendar/{calendar}/restore",
             post(route_calendar_restore::<CS>),
@@ -90,11 +90,11 @@ pub fn frontend_router<
         )
         .route(
             "/{user}/sharing",
-            get(routes::sharing::route_sharing::<CS, AS>),
+            get(routes::sharing::route_sharing::<AP, CS, AS>),
         )
         .route(
             "/{user}/sharing/{action}",
-            post(routes::sharing::route_post_sharing::<CS, AS>),
+            post(routes::sharing::route_post_sharing::<AP, CS, AS>),
         )
         .layer(middleware::from_fn(unauthorized_handler));
 

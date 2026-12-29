@@ -34,6 +34,13 @@ pub struct Principal {
     pub disabled: bool,
 }
 
+/// Changes of a principal, `None` leaves a value as it is
+#[derive(Debug, Clone, Default)]
+pub struct PrincipalUpdate {
+    pub displayname: Option<String>,
+    pub disabled: Option<bool>,
+}
+
 impl Principal {
     /// What people call it: the display name, or the id without one
     #[must_use]

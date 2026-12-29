@@ -1,7 +1,7 @@
 {% extends "layouts/default.html" %}
 
 {% block content %}
-<h1>Sharing {{ owner }}/{{ displayname }}</h1>
+<h1>Sharing {{ owner_name }}/{{ displayname }}</h1>
 <p><a href="/frontend/user/{{ owner }}/{{ kind.as_str() }}/{{ id }}">Back to the {{ kind.as_str() }}</a></p>
 
 {% if let Some(error) = error %}

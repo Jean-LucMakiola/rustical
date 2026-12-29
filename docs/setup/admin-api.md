@@ -118,6 +118,11 @@ before the answer.
 The id of an account is what the user signs in with. With [OpenID Connect](oidc.md) that is the value
 of `claim_userid`: an account created here with the same id is the one the user gets.
 
+Give every account a `displayname`, above all if the ids are numbers of an identity provider. Without
+one, others see the id wherever a name belongs. If the name changes, send it with `PATCH`: that
+changes nothing else, so it can happen at any time and for disabled accounts too. Signing in with
+OpenID Connect neither sets nor changes it. [Where others see it](sharing.md#names).
+
 What it means that an account is disabled is described [here](sharing.md#disabling-a-user).
 
 Deleting an account that owns collections, also in the trash bin, is refused with

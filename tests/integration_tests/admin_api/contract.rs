@@ -103,6 +103,13 @@ async fn test_every_answer() {
         json!({"id": "ben", "enabled": false})
     );
 
+    assert_eq!(
+        admin
+            .ok("PATCH", BEN, Some(json!({"displayname": "Ben"})))
+            .await,
+        json!({"id": "ben", "displayname": "Ben", "enabled": false})
+    );
+
     // App tokens
     let tokens = &format!("{ANN}/app-tokens");
     let token = admin

@@ -180,6 +180,7 @@ impl Spec {
                     "description",
                     "required",
                     "additionalProperties",
+                    "minProperties",
                     "properties",
                     "items",
                     "enum",
@@ -210,6 +211,12 @@ impl Spec {
                     if !object.contains_key(required) {
                         return wrong(&format!("has no {required}"));
                     }
+                }
+                if schema
+                    .get("minProperties")
+                    .is_some_and(|min| (object.len() as u64) < min.as_u64().unwrap())
+                {
+                    return wrong("has too few properties");
                 }
                 for (key, value) in object {
                     let Some(property) = properties.get(key) else {

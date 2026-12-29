@@ -235,8 +235,8 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Enable or disable an account",
-        "description": "Disabling takes effect with the next request of the user: signing in, open web sessions and app tokens are refused. Nothing is deleted, so enabling the account brings all of it back. Shares stay as they are in both directions: others keep access to the collections of the account.",
+        "summary": "Rename an account, enable or disable it",
+        "description": "Changes only what the request contains, at once: renaming never changes whether the account is enabled, and the other way round. At least one of the two is needed. A disabled account can be renamed too. A name can be changed, not removed. Others see the new name the next time their app or browser asks for it. Disabling takes effect with the next request of the user: signing in, open web sessions and app tokens are refused. Nothing is deleted, so enabling the account brings all of it back. Shares stay as they are in both directions: others keep access to the collections of the account.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1531,13 +1531,18 @@
       },
       "AccountUpdate": {
         "type": "object",
-        "required": [
-          "enabled"
-        ],
+        "minProperties": 1,
         "additionalProperties": false,
         "properties": {
+          "displayname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Name for people. At most 255 bytes, no control characters, not only spaces"
+          },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the account can be used to sign in and sync"
           }
         }
       },

@@ -8,7 +8,7 @@ use pbkdf2::Params;
 use rand::rngs::SysRng;
 use rustical_store::{
     CollectionOperation, CollectionOperationInfo, Error, Secret,
-    auth::{AppToken, AuthenticationProvider, Principal},
+    auth::{AppToken, AuthenticationProvider, Principal, PrincipalUpdate},
 };
 use sqlx::{SqlitePool, types::Json};
 use std::{
@@ -311,11 +311,15 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(())
     }
 
-    #[instrument]
-    async fn set_principal_disabled(&self, id: &str, disabled: bool) -> Result<(), Error> {
+    // Without the name, which is nobody's business in a log
+    #[instrument(skip(update), fields(disabled = update.disabled))]
+    async fn update_principal(&self, id: &str, update: PrincipalUpdate) -> Result<(), Error> {
         let result = sqlx::query!(
-            r#"UPDATE principals SET disabled = ? WHERE id = ?"#,
-            disabled,
+            r#"UPDATE principals
+            SET displayname = coalesce(?, displayname), disabled = coalesce(?, disabled)
+            WHERE id = ?"#,
+            update.displayname,
+            update.disabled,
             id
         )
         .execute(&self.db)

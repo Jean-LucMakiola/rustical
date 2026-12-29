@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE principals\n            SET displayname = coalesce(?, displayname), disabled = coalesce(?, disabled)\n            WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "731f75d1ab9797369259d663ac7cb2f209498b8c066325db1c4e77839f05230b"
+}

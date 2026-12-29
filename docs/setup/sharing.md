@@ -28,13 +28,25 @@ Open the calendar or address book in the web frontend and choose **Sharing**.
 
 On the same page you change the access of a share or end it. The other person finds the collection
 in the account after the next refresh, named `<id>_shared_by_<owner>` in its path and with the
-owner's display name.
+name its owner gave it.
 
 !!! warning
     A share appears without asking the other person. They can remove it at any time.
 
 Birthday calendars and calendar subscriptions cannot be shared, and neither can a collection you
 only have through a share.
+
+### Names
+
+The pages about sharing show users and groups with their display name, or with their id if they have
+none. The list of those a collection is shared with has both, because two users can have the same
+name. Apps get the owner of a shared collection as an address (`DAV:owner`) and can read the display
+name there. Whether they show it depends on the app.
+
+A new name is not pushed to devices, and it does not count as a change of the collection. A page has it
+when it is loaded again, an app when it asks for the owner again, usually with the next refresh of
+its list of calendars. The path of a shared collection (`<id>_shared_by_<owner>`) has the id and stays.
+Some apps show it for a collection without a name, so give shared collections one.
 
 ### With a group
 

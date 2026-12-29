@@ -11,7 +11,7 @@ pub use principal_type::*;
 mod error;
 pub use error::UnauthorizedError;
 
-pub use principal::{AppToken, Principal};
+pub use principal::{AppToken, Principal, PrincipalUpdate};
 
 /// A new random app token, without the hint of [`AuthenticationProvider::create_app_token`]
 #[must_use]
@@ -63,12 +63,23 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
     /// [`Error::NotFound`] for no such alias.
     async fn remove_alias(&self, alias: &str) -> Result<(), Error>;
 
+    /// Changes only what `update` has a value for, all of it at once. So whoever renames a principal
+    /// cannot undo that somebody else disables it at the same moment. Returns [`Error::NotFound`]
+    /// for no such principal.
+    async fn update_principal(&self, id: &str, update: PrincipalUpdate) -> Result<(), Error>;
+
     /// Disables a principal or enables it again. Returns [`Error::NotFound`] for no such principal.
     ///
     /// Nobody can act as a disabled principal: no sign-in to the frontend, and neither existing
     /// sessions nor app tokens work. Nothing is deleted, so all of them work again once it is
     /// enabled. For others nothing changes: what the principal shares stays available to them.
-    async fn set_principal_disabled(&self, id: &str, disabled: bool) -> Result<(), Error>;
+    async fn set_principal_disabled(&self, id: &str, disabled: bool) -> Result<(), Error> {
+        let update = PrincipalUpdate {
+            disabled: Some(disabled),
+            ..Default::default()
+        };
+        self.update_principal(id, update).await
+    }
 
     /// The principal with this `id` if somebody may act as it: it exists and is not disabled.
     /// Everything that signs somebody in has to use this instead of `get_principal`.

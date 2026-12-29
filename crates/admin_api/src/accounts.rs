@@ -7,9 +7,9 @@ use axum::extract::State;
 use http::StatusCode;
 use rustical_store::{
     Error,
-    auth::{Principal, PrincipalType},
+    auth::{Principal, PrincipalType, PrincipalUpdate},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tracing::info;
 
 #[derive(Serialize)]
@@ -40,7 +40,17 @@ pub struct NewAccount {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountUpdate {
-    enabled: bool,
+    #[serde(default, deserialize_with = "not_null")]
+    displayname: Option<String>,
+    #[serde(default, deserialize_with = "not_null")]
+    enabled: Option<bool>,
+}
+
+/// `null` is an error: ignoring it would look like a name that was removed
+fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -123,23 +133,41 @@ pub async fn create(
 pub async fn update(
     State(state): State<AdminState>,
     Path(id): Path<String>,
-    Json(update): Json<AccountUpdate>,
+    Json(AccountUpdate {
+        displayname,
+        enabled,
+    }): Json<AccountUpdate>,
 ) -> Result<axum::Json<Account>> {
-    let enabled = update.enabled;
-    match state.principals.set_principal_disabled(&id, !enabled).await {
+    if let Some(displayname) = &displayname {
+        check_name("The display name", displayname)?;
+    } else if enabled.is_none() {
+        return Err(ApiError::invalid("There is nothing to change"));
+    }
+    let update = PrincipalUpdate {
+        displayname: displayname.clone(),
+        disabled: enabled.map(|enabled| !enabled),
+    };
+    match state.principals.update_principal(&id, update).await {
         Ok(()) => {}
         Err(Error::NotFound) => return Err(ApiError::no_account()),
         Err(error) => return Err(error.into()),
     }
-    info!(
-        account = ?id,
-        "admin API: account {}",
-        if enabled { "enabled" } else { "disabled" }
-    );
+    if displayname.is_some() {
+        info!(account = ?id, "admin API: account renamed");
+    }
+    if let Some(enabled) = enabled {
+        info!(
+            account = ?id,
+            "admin API: account {}",
+            if enabled { "enabled" } else { "disabled" }
+        );
+    }
+    let account = Account::from(state.account(&id).await?);
     Ok(axum::Json(Account {
-        // Somebody else may have changed it since
-        enabled,
-        ..state.account(&id).await?.into()
+        // Somebody else may have changed them since
+        displayname: displayname.or(account.displayname),
+        enabled: enabled.unwrap_or(account.enabled),
+        id,
     }))
 }
 

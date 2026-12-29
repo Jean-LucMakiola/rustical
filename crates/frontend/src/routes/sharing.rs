@@ -124,12 +124,21 @@ fn message(error: &Error) -> String {
     }
 }
 
+/// What people call a principal: its display name, or its id without one
+pub async fn name_of<AP: AuthenticationProvider>(
+    auth_provider: &AP,
+    id: &str,
+) -> Result<String, Error> {
+    let principal = auth_provider.get_principal(id).await?;
+    Ok(principal.map_or_else(|| id.to_owned(), |principal| principal.name().to_owned()))
+}
+
 /// A sharee as the pages show it
 pub struct ShareeInfo {
     pub id: String,
     pub displayname: String,
     pub is_group: bool,
-    /// The current members, only for a viewer who is a member of the group
+    /// The names of the current members, only for a viewer who is a member of the group
     pub members: Option<Vec<String>>,
 }
 
@@ -145,14 +154,16 @@ async fn sharee_info<AP: AuthenticationProvider>(
     let is_group = matches!(principal.principal_type, PrincipalType::Group);
     // Member lists are only for members (anyone could otherwise read them by typing a name)
     let members = if is_group && viewer.is_principal(id) {
-        Some(auth_provider.list_members(id).await?)
+        let mut names = vec![];
+        for member in auth_provider.list_members(id).await? {
+            names.push(name_of(auth_provider, &member).await?);
+        }
+        Some(names)
     } else {
         None
     };
     Ok(ShareeInfo {
-        displayname: principal
-            .displayname
-            .unwrap_or_else(|| principal.id.clone()),
+        displayname: principal.name().to_owned(),
         id: principal.id,
         is_group,
         members,
@@ -192,6 +203,7 @@ pub struct SharesPage {
     pub user: Principal,
     pub kind: Kind,
     pub owner: String,
+    pub owner_name: String,
     pub id: String,
     pub displayname: String,
     pub shares: Vec<ShareRow>,
@@ -219,12 +231,13 @@ pub struct ShareConfirmPage {
     pub user: Principal,
     pub kind: Kind,
     pub owner: String,
+    pub owner_name: String,
     pub id: String,
     pub displayname: String,
     /// What the user typed, shared with whom it belongs to when the share is added
     pub input: String,
     pub access: Access,
-    /// The current members, only if the input is the id of a group the user is a member of
+    /// The names of the current members, only if the input is the id of a group the user is a member of
     pub members: Option<Vec<String>>,
 }
 
@@ -300,6 +313,7 @@ async fn shares_page<AP: AuthenticationProvider>(
     Ok(SharesPage {
         user,
         kind,
+        owner_name: name_of(auth_provider, &owner).await?,
         owner,
         id,
         displayname,
@@ -404,6 +418,7 @@ pub async fn route_post_shares<
                         input: input.to_owned(),
                         user,
                         kind,
+                        owner_name: name_of(auth_provider.as_ref(), &owner).await?,
                         owner,
                         id,
                         displayname,
@@ -504,8 +519,10 @@ pub async fn route_post_shares<
 pub struct SharedRow {
     pub kind: Kind,
     pub home: String,
+    pub home_name: String,
     pub name: String,
     pub owner: String,
+    pub owner_name: String,
     pub displayname: String,
     pub own_displayname: Option<String>,
     pub color: Option<String>,
@@ -564,7 +581,8 @@ pub const LEVELS: [&str; 5] = [
     "Everything",
 ];
 
-async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
+async fn sharing_section<AP: AuthenticationProvider, CS: CalendarStore, AS: AddressbookStore>(
+    auth_provider: &AP,
     cal_store: &CS,
     addr_store: &AS,
     share_store: &dyn ShareStore,
@@ -573,6 +591,7 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
 ) -> Result<Response, Error> {
     let mut shared = vec![];
     for home in user.memberships() {
+        let home_name = name_of(auth_provider, home).await?;
         for share in share_store.calendars_shared_with(home).await? {
             let Ok(calendar) =
                 CalendarReadStore::get_calendar(cal_store, &share.owner, &share.cal_id, false)
@@ -583,6 +602,7 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
             shared.push(SharedRow {
                 kind: Kind::Calendar,
                 home: home.to_owned(),
+                home_name: home_name.clone(),
                 displayname: share
                     .displayname
                     .clone()
@@ -591,6 +611,7 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
                 own_displayname: share.displayname,
                 color: share.color.or(calendar.meta.color),
                 name: share.name,
+                owner_name: name_of(auth_provider, &share.owner).await?,
                 owner: share.owner,
                 access: share.access,
             });
@@ -609,6 +630,7 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
             shared.push(SharedRow {
                 kind: Kind::Addressbook,
                 home: home.to_owned(),
+                home_name: home_name.clone(),
                 displayname: share
                     .displayname
                     .clone()
@@ -617,6 +639,7 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
                 own_displayname: share.displayname,
                 color: share.color,
                 name: share.name,
+                owner_name: name_of(auth_provider, &share.owner).await?,
                 owner: share.owner,
                 access: share.access,
             });
@@ -633,8 +656,9 @@ async fn sharing_section<CS: CalendarStore, AS: AddressbookStore>(
     .into_response())
 }
 
-pub async fn route_sharing<CS: CalendarStore, AS: AddressbookStore>(
+pub async fn route_sharing<AP: AuthenticationProvider, CS: CalendarStore, AS: AddressbookStore>(
     Path(user_id): Path<String>,
+    Extension(auth_provider): Extension<Arc<AP>>,
     Extension(cal_store): Extension<Arc<CS>>,
     Extension(addr_store): Extension<Arc<AS>>,
     Extension(share_store): Extension<Arc<dyn ShareStore>>,
@@ -644,6 +668,7 @@ pub async fn route_sharing<CS: CalendarStore, AS: AddressbookStore>(
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
     sharing_section(
+        auth_provider.as_ref(),
         cal_store.as_ref(),
         addr_store.as_ref(),
         share_store.as_ref(),
@@ -655,8 +680,14 @@ pub async fn route_sharing<CS: CalendarStore, AS: AddressbookStore>(
 
 /// The forms of the sharing page: `view` (own name and color of a share) and `remove` (end a
 /// share in one of the user's homes)
-pub async fn route_post_sharing<CS: CalendarStore, AS: AddressbookStore>(
+#[allow(clippy::too_many_arguments)]
+pub async fn route_post_sharing<
+    AP: AuthenticationProvider,
+    CS: CalendarStore,
+    AS: AddressbookStore,
+>(
     Path((user_id, action)): Path<(String, String)>,
+    Extension(auth_provider): Extension<Arc<AP>>,
     Extension(cal_store): Extension<Arc<CS>>,
     Extension(addr_store): Extension<Arc<AS>>,
     Extension(share_store): Extension<Arc<dyn ShareStore>>,
@@ -731,6 +762,7 @@ pub async fn route_post_sharing<CS: CalendarStore, AS: AddressbookStore>(
         Ok(()) => Ok(Redirect::to(&format!("/frontend/user/{}/sharing", user.id)).into_response()),
         Err(err) => {
             sharing_section(
+                auth_provider.as_ref(),
                 cal_store.as_ref(),
                 addr_store.as_ref(),
                 share_store.as_ref(),

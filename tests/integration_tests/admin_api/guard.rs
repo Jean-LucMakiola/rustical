@@ -210,6 +210,13 @@ async fn test_audit_log() {
         r#"admin API: account enabled account="ann""#,
     )
     .await;
+    step(
+        "PATCH",
+        ann,
+        name("CANARY-6"),
+        r#"admin API: account renamed account="ann""#,
+    )
+    .await;
     let body = Some(json!({"displayname": "CANARY-3", "components": ["VEVENT"]}));
     let id = r#"account="ann" kind=Calendar collection="cal""#;
     step(
