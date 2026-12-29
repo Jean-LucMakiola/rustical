@@ -21,7 +21,7 @@ use std::{
 use tokio::sync::mpsc::Receiver;
 use tracing::{error, info, warn};
 use web_push::{
-    Claims, ContentEncoding, VapidSignatureBuilder, WebPushClient, WebPushMessage,
+    Claims, ContentEncoding, VapidSignatureBuilder, WebPushClient, WebPushError, WebPushMessage,
     WebPushMessageBuilder,
 };
 
@@ -64,6 +64,11 @@ pub enum DavPushError {
     XmlError(#[from] std::io::Error),
     #[error("Web Push error: {0}")]
     WebPushError(#[from] web_push::WebPushError),
+    #[error(
+        "Push server {host} answered with status {status}{}",
+        if (300..400).contains(.status) { ", redirects are not followed" } else { "" }
+    )]
+    UnexpectedStatus { host: String, status: u16 },
 }
 
 impl DavPushError {
@@ -100,6 +105,8 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(10))
+            // A redirect could lead anywhere, also to servers that are not in allowed_push_servers
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             allowed_push_servers: allowed_push_servers.into(),
@@ -210,8 +217,17 @@ impl<DP: SubscriptionStore> DavPushService<DP> {
     ) -> Result<(), DavPushError> {
         let message = build_message(self.vapid_key.clone(), subscription, payload)?;
         let client = web_push::ReqwestWebPushClient::from_client(self.client.clone());
-        client.send(message).await?;
-        Ok(())
+        let host = message.endpoint.host().unwrap_or_default().to_owned();
+        match client.send(message).await {
+            // This includes all redirects. Leave out the response body: it usually contains the
+            // target, which can be the full push URL again. It can also override the status code,
+            // so the code is no reliable way to tell redirects from the rest
+            Err(WebPushError::Other(info)) => Err(DavPushError::UnexpectedStatus {
+                host,
+                status: info.code,
+            }),
+            result => Ok(result?),
+        }
     }
 
     /// Logs once per subscription that its push server is not allowed.
@@ -254,6 +270,9 @@ fn build_message(
         .vapid_signature(signature)
         .build()?)
 }
+
+#[cfg(test)]
+mod redirect_tests;
 
 #[cfg(test)]
 mod tests {
