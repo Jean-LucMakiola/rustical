@@ -168,7 +168,12 @@ async fn resolve_input<AP: AuthenticationProvider>(
     let input = input.trim();
     let by_id = auth_provider.get_principal(input).await?.map(|p| p.id);
     let by_email = share_store.resolve_email(input).await?;
-    match (by_id, by_email) {
+    // As `resolve_sharee` in the store: an earlier id is not somebody else's e-mail address
+    let by_name = match by_id {
+        None if by_email.is_some() => auth_provider.get_principal_of_alias(input).await?,
+        by_id => by_id,
+    };
+    match (by_name, by_email) {
         (Some(id), Some(other)) if id != other => Err(ShareRejection::AmbiguousSharee.into()),
         (Some(id), _) | (None, Some(id)) => Ok(id),
         (None, None) => Err(ShareRejection::UnknownSharee.into()),

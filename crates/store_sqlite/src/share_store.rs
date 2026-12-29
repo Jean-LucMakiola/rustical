@@ -225,7 +225,19 @@ impl SqliteShareStore {
         .fetch_optional(&mut **tx)
         .await
         .map_err(crate::Error::from)?;
-        match (by_id, by_email) {
+        // Nobody can share with an earlier id. But whoever types it means that principal, not
+        // somebody else who has it as e-mail address
+        let by_name = match by_id {
+            None if by_email.is_some() => sqlx::query_scalar!(
+                r#"SELECT principal FROM principal_aliases WHERE alias = ?"#,
+                input
+            )
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(crate::Error::from)?,
+            by_id => by_id,
+        };
+        match (by_name, by_email) {
             (Some(id), Some(other)) if id != other => Err(ShareRejection::AmbiguousSharee.into()),
             (Some(id), _) | (None, Some(id)) => Ok(id),
             (None, None) => Err(ShareRejection::UnknownSharee.into()),

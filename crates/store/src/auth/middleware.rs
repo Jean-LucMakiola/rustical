@@ -15,31 +15,43 @@ use tracing::{Instrument, info_span};
 /// has to use it too.
 async fn resolve<AP: AuthenticationProvider>(
     auth_provider: &AP,
-    name: &str,
+    name: String,
     aliases: &mut PrincipalAliases,
 ) -> String {
-    if let Ok(Some(id)) = auth_provider.get_principal_of_alias(name).await {
-        aliases.add(id.clone(), name.to_owned());
+    if let Ok(Some(id)) = auth_provider.get_principal_of_alias(&name).await {
+        aliases.add(id.clone(), name);
         return id;
     }
-    name.to_owned()
+    name
 }
 
 pub struct AuthenticationLayer<AP: AuthenticationProvider> {
     auth_provider: Arc<AP>,
+    for_devices: bool,
 }
 
 impl<AP: AuthenticationProvider> Clone for AuthenticationLayer<AP> {
     fn clone(&self) -> Self {
         Self {
             auth_provider: self.auth_provider.clone(),
+            for_devices: self.for_devices,
         }
     }
 }
 
 impl<AP: AuthenticationProvider> AuthenticationLayer<AP> {
     pub const fn new(auth_provider: Arc<AP>) -> Self {
-        Self { auth_provider }
+        Self {
+            auth_provider,
+            for_devices: false,
+        }
+    }
+
+    /// Devices can also use an id that the principal had before it was moved
+    #[must_use]
+    pub const fn for_devices(mut self) -> Self {
+        self.for_devices = true;
+        self
     }
 }
 
@@ -50,6 +62,7 @@ impl<S, AP: AuthenticationProvider> Layer<S> for AuthenticationLayer<AP> {
         Self::Service {
             inner,
             auth_provider: self.auth_provider.clone(),
+            for_devices: self.for_devices,
         }
     }
 }
@@ -57,6 +70,7 @@ impl<S, AP: AuthenticationProvider> Layer<S> for AuthenticationLayer<AP> {
 pub struct AuthenticationMiddleware<S, AP: AuthenticationProvider> {
     inner: S,
     auth_provider: Arc<AP>,
+    for_devices: bool,
 }
 
 impl<S: Clone, AP: AuthenticationProvider> Clone for AuthenticationMiddleware<S, AP> {
@@ -64,6 +78,7 @@ impl<S: Clone, AP: AuthenticationProvider> Clone for AuthenticationMiddleware<S,
         Self {
             inner: self.inner.clone(),
             auth_provider: self.auth_provider.clone(),
+            for_devices: self.for_devices,
         }
     }
 }
@@ -84,6 +99,7 @@ where
     fn call(&mut self, mut request: Request) -> Self::Future {
         let auth_header: Option<Authorization<Basic>> = request.headers().typed_get();
         let ap = self.auth_provider.clone();
+        let for_devices = self.for_devices;
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
@@ -114,11 +130,14 @@ where
                     .get::<PrincipalAliases>()
                     .cloned()
                     .unwrap_or_default();
-                let user_id = resolve(ap.as_ref(), user_id, &mut aliases).await;
-                let impersonating = match impersonating {
-                    Some(id) => Some(resolve(ap.as_ref(), id, &mut aliases).await),
-                    None => None,
-                };
+                let mut user_id = user_id.to_owned();
+                let mut impersonating = impersonating.map(ToOwned::to_owned);
+                if for_devices {
+                    user_id = resolve(ap.as_ref(), user_id, &mut aliases).await;
+                    if let Some(id) = impersonating {
+                        impersonating = Some(resolve(ap.as_ref(), id, &mut aliases).await);
+                    }
+                }
 
                 if let Ok(Some(user)) = ap
                     .validate_app_token(&user_id, password)

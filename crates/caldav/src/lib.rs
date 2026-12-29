@@ -76,7 +76,7 @@ pub fn caldav_router<AP: AuthenticationProvider, C: CalendarStore, DP: DavPushSt
             },
         ))
         // Knows the aliases, so it has to run first
-        .layer(AuthenticationLayer::new(auth_provider))
+        .layer(AuthenticationLayer::new(auth_provider).for_devices())
         .layer(Extension(allowed_push_servers)),
     )
 }

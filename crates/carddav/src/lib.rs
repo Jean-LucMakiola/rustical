@@ -73,7 +73,7 @@ pub fn carddav_router<AP: AuthenticationProvider, A: AddressbookStore, DP: DavPu
                     },
                 ))
                 // Knows the aliases, so it has to run first
-                .layer(AuthenticationLayer::new(auth_provider))
+                .layer(AuthenticationLayer::new(auth_provider).for_devices())
                 .layer(Extension(allowed_push_servers)),
         )
         .route(

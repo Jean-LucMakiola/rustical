@@ -53,6 +53,8 @@ async fn call(app: &Router, method: &str, uri: &str, auth: Auth<'_>, body: &str)
         .uri(uri)
         .header("Host", "dav.example.org")
         .header("Depth", "1")
+        // The web page refuses forms of other sites
+        .header("Sec-Fetch-Site", "same-origin")
         .body(Body::from(body.to_owned()))
         .unwrap();
     request
@@ -421,6 +423,36 @@ async fn test_the_old_id_leads_nobody_else_there() {
         let answer = call(&app, method, &uri, ("555", "strangerpass"), &body).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
     }
+
+    // Somebody whose e-mail address it is does not get what is meant for Anna
+    let shares = &context.share_store;
+    let share = "/frontend/user/ben/calendar/ben%20cal/shares";
+    let form = "sharee=anna.b%40example.org&access=write";
+    let list = async || shares.list_calendar_shares("ben", "ben cal").await.unwrap();
+    assert_eq!(list().await.len(), 1);
+    shares
+        .set_principal_email("555", Some(ANNA.0))
+        .await
+        .unwrap();
+    for step in ["preview", "add"] {
+        let answer = call(&app, "POST", &format!("{share}/{step}"), BEN, form).await;
+        assert!(
+            answer.body.contains("belong to different users"),
+            "{step}: {answer:?}"
+        );
+    }
+    assert_eq!(list().await.len(), 1);
+    // Her own address is not a problem
+    shares.set_principal_email(ID, Some(ANNA.0)).await.unwrap();
+    let answer = call(&app, "POST", &format!("{share}/preview"), BEN, form).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(!answer.body.contains("belong to different users"));
+
+    // Only for devices, not on the web page
+    let page = format!("/frontend/user/{ID}");
+    ok(&app, "GET", &page, ANNA_NEW, "").await;
+    let answer = call(&app, "GET", &page, ANNA, "").await;
+    assert!(!answer.status.is_success(), "{answer:?}");
 
     // Anna's own token, and what stops it
     let home = format!("/caldav/principal/{HOME}");

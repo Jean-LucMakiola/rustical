@@ -61,12 +61,14 @@ far.
 ## Devices
 
 Devices that are set up keep working and nobody has to do anything. They go on using the old id, and
-RustiCal answers them with the same addresses as before. If their calendars suddenly had other
-addresses, some apps would show them twice and others would delete theirs, with changes that were
-not uploaded yet.
+RustiCal answers them with the same addresses as before for everything of the user and everything
+shared with them. If their calendars suddenly had other addresses, some apps would show them twice and
+others would delete theirs, with changes that were not uploaded yet.
 
 - New devices use the new id. It is on the profile page, above the app tokens.
 - Both work at the same time, also for one device each.
+- Devices of others see the new id as the owner of what the user shares with them, and as a member of
+  their groups. The addresses of their calendars and address books stay the same.
 - Who has the web page open has to sign in again.
 
 ### The old id
@@ -74,8 +76,9 @@ not uploaded yet.
 The old id becomes an alias, and that is all it is: another name for the same user in the addresses
 of calendars and address books, and in the login of devices, where the app token still has to be right.
 
-- It does not work for signing in to the web page, not in the admin API or on the command line, and
-  nobody can share with it.
+- It does not work on the web page, not even with an app token, not in the admin API or on the command
+  line, and nobody can share with it. If it is also the e-mail address of the user, sharing with the
+  address works. If it is the address of somebody else, sharing with it is refused.
 - **Nobody else can get it as their id.** If the identity provider sends it, because `claim_userid`
   was not changed, the login is refused. It neither opens the moved account nor creates a new one.
 - If somebody else has this username at the identity provider later, they have another id and other
@@ -90,4 +93,5 @@ A user who was moved can be moved again, also back.
 
 A group can be moved too, but then devices of its members that find calendars on their own see the
 group's calendars at another address, and some take them for new ones. Leave groups where they are if
-you can.
+you can. If you move one that is in `assign_memberships` of the [OIDC settings](oidc.md), change it
+there too, or new members are not added any more.
