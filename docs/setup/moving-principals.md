@@ -43,7 +43,7 @@ it afterwards, so going back means using the copy.
 ## What goes along
 
 Everything: calendars and address books with their contents, trash bin and sync state, birthday
-calendars, shares in both directions, who created or deleted what, private items, own alarms, names
+calendars, shares in both directions, who created what, private items, own alarms, names
 and colours, app tokens, groups, the e-mail address and push subscriptions.
 
 A user without a display name gets the old id as the name, because that is what others have seen so

@@ -576,6 +576,48 @@ impl SqliteCalendarStore {
         .map_err(crate::Error::from)?)
     }
 
+    /// Clients may add a deleted object again under a new name: then the one in the trash bin with
+    /// the UID of `object` gets the name `object_id`, unless it is hidden from the owner
+    async fn claim_trashed_object(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        object: &CalendarObject,
+    ) -> Result<(), Error> {
+        let uid = object.get_uid();
+        let trashed = sqlx::query_scalar!(
+            r#"SELECT id FROM calendarobjects
+                WHERE (principal, cal_id, uid) = (?1, ?2, ?3) AND deleted_at IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM calendarobjects WHERE (principal, cal_id, id) = (?1, ?2, ?4))"#,
+            principal,
+            cal_id,
+            uid,
+            object_id
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        let Some(trashed) = trashed else {
+            return Ok(());
+        };
+        if Self::hidden_from_owner(&mut *conn, principal, cal_id, &trashed).await? {
+            return Ok(());
+        }
+        sqlx::query!(
+            r#"UPDATE calendarobjects SET id = ? WHERE (principal, cal_id, id) = (?, ?, ?)"#,
+            object_id,
+            principal,
+            cal_id,
+            trashed
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        Ok(())
+    }
+
     /// The rules for a write of the owner to an object of a sharee: it must see the object, and
     /// only who created an object decides who sees it
     async fn check_owner_write(
@@ -743,7 +785,8 @@ impl SqliteCalendarStore {
         (if overwrite {
             // Not REPLACE: with the UNIQUE uid constraint it would silently delete a different object
             // that holds the same UID (without a changelog entry). Overwrite only the object with this id;
-            // a live object with the same UID under another id is a conflict (AlreadyExists, error.rs).
+            // a live object with the same UID under another id is a conflict (AlreadyExists, error.rs;
+            // the caller makes CopyRule::ForeignUid of it).
             sqlx::query!(
                 "INSERT INTO calendarobjects (principal, cal_id, id, uid, ics, first_occurence, last_occurence, etag, object_type) VALUES (?, ?, ?, ?, ?, date(?), date(?), ?, ?) ON CONFLICT (principal, cal_id, id) DO UPDATE SET uid = excluded.uid, ics = excluded.ics, first_occurence = excluded.first_occurence, last_occurence = excluded.last_occurence, etag = excluded.etag, object_type = excluded.object_type, deleted_at = NULL, updated_at = datetime()",
                 principal,
@@ -1194,9 +1237,17 @@ impl CalendarWriteStore for SqliteCalendarStore {
                 )
                 .await?,
             );
+            if overwrite {
+                Self::claim_trashed_object(&mut tx, principal, cal_id, &object_id, &object).await?;
+            }
             Self::check_owner_write(&mut tx, principal, cal_id, &object_id, &object).await?;
             Self::put_object_impl(&mut *tx, principal, cal_id, &object_id, &object, overwrite)
-                .await?;
+                .await
+                .map_err(|err| match err {
+                    // An object with this name would be overwritten: another one has the UID
+                    Error::AlreadyExists if overwrite => CopyRule::ForeignUid.into(),
+                    err => err,
+                })?;
         }
 
         tx.commit().await.map_err(crate::Error::from)?;
@@ -1228,17 +1279,6 @@ impl CalendarWriteStore for SqliteCalendarStore {
             return Err(Error::NotFound);
         }
         Self::delete_object_impl(&mut *tx, principal, cal_id, id, use_trashbin).await?;
-        // Only who deleted an object last can undo that
-        sqlx::query!(
-            r#"UPDATE calendar_object_sharees SET trashed_at = NULL
-                WHERE (owner, cal_id, object_id) = (?, ?, ?)"#,
-            principal,
-            cal_id,
-            id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
 
         let sync_token =
             Self::log_object_operation(&mut tx, principal, cal_id, id, ChangeOperation::Delete)

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT vcf, deleted_at AS \"deleted_at: NaiveDateTime\" FROM addressobjects\n                WHERE (principal, addressbook_id, id) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "vcf",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "vcf"
+          }
+        }
+      },
+      {
+        "name": "deleted_at: NaiveDateTime",
+        "ordinal": 1,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "addressobjects",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "dbf0060f562603bc73da303991c6dac9c8f4b818873ed560b6821c02d0053200"
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT access, created_at AS \"created_at: NaiveDateTime\" FROM calendar_shares\n                WHERE (owner, cal_id, sharee) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "access",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_shares",
+            "name": "access"
+          }
+        }
+      },
+      {
+        "name": "created_at: NaiveDateTime",
+        "ordinal": 1,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "calendar_shares",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "58b3f5281183f92633b995ee828ce423447c1688350a132bd15cc190b51fea86"
+}

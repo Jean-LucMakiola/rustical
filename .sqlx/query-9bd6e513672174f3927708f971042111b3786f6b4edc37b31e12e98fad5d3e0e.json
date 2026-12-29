@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, \"uid\", alarms)\n                VALUES (?, ?, ?, ?, ?, ?)\n                ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE\n                SET \"uid\" = excluded.\"uid\", alarms = excluded.alarms",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "9bd6e513672174f3927708f971042111b3786f6b4edc37b31e12e98fad5d3e0e"
+}

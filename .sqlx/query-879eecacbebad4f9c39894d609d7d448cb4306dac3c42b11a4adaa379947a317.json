@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, uid, ics, deleted_at AS \"deleted_at: NaiveDateTime\" FROM calendarobjects\n                WHERE (principal, cal_id) = (?1, ?2) AND (id = ?3 OR uid = ?4)\n                ORDER BY id = ?3 DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "uid",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "uid"
+          }
+        }
+      },
+      {
+        "name": "ics",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "ics"
+          }
+        }
+      },
+      {
+        "name": "deleted_at: NaiveDateTime",
+        "ordinal": 3,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "879eecacbebad4f9c39894d609d7d448cb4306dac3c42b11a4adaa379947a317"
+}

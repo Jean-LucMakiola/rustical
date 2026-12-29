@@ -239,7 +239,10 @@ END:VCALENDAR";
             .put_object(&cal.principal, &cal.id, "b", object.clone(), true)
             .await
             .expect_err("the UID is already used by another object");
-        assert!(matches!(error, rustical_store::Error::AlreadyExists));
+        assert!(matches!(
+            error,
+            rustical_store::Error::CopyRule(rustical_store::CopyRule::ForeignUid)
+        ));
         cal_store
             .get_object(&cal.principal, &cal.id, "a", false)
             .await

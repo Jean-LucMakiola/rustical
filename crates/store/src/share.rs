@@ -61,12 +61,15 @@ pub enum ShareRejection {
     NotShareable,
 }
 
-/// Why the store refused a write through a share with write access.
+/// Why the store refused a write through a share with write access, or a write of the owner that
+/// concerns another object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CopyRule {
     #[error("an object of the owner's trash bin has this name")]
     TrashHref,
-    #[error("another object of the calendar has this UID")]
+    #[error(
+        "another object of the collection has this UID, maybe one in the trash bin or a hidden one"
+    )]
     ForeignUid,
     #[error("the UID of an existing object cannot change")]
     UidChanged,
@@ -299,11 +302,12 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync + 'static {
 
     /// Writes an object of `(owner, cal_id)` for `sharee`, in one transaction that first checks
     /// that the share still exists ([`Error::NotFound`]) with write access
-    /// ([`Error::Forbidden`]): only a fully visible, live object can be replaced (its UID
-    /// unchanged, its CLASS too unless the sharee created it, the owner's alarms kept); a new object needs a name and a UID unused in the
-    /// calendar, also in the trash bin. An object the sharee itself moved to the trash bin is
-    /// live again when written (undo), also under a new name. The alarms sent are stored as the
-    /// sharee's own. The conditions are checked against the sharee's view. Returns the `ETag`
+    /// ([`Error::Forbidden`]): only a fully visible object can be replaced (its UID unchanged, its
+    /// CLASS too unless the sharee created it, the owner's alarms kept); a new object needs a name
+    /// and a UID unused in the calendar, also in the trash bin. An object in the trash bin is live
+    /// again when written, also under a new name, whoever deleted it: if it is fully visible and
+    /// was deleted while it was shared with the sharee. The alarms sent are stored as the sharee's
+    /// own. The conditions are checked against the sharee's view. Returns the `ETag`
     /// of that view if what is stored is what was sent.
     async fn put_copy_object(
         &self,

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT deleted_at IS NOT NULL AS \"deleted!: bool\" FROM addressobjects\n                WHERE (principal, addressbook_id, id) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "deleted!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b2f19f854d21d960527b382059706fec1fb3d301daf7e4815ca3ece6e7428976"
+}

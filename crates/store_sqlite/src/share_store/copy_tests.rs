@@ -265,6 +265,24 @@ async fn stored(context: &TestStoreContext, id: &str) -> String {
         .to_owned()
 }
 
+/// After everything the tests delete
+const LATER: &str = "2999-01-01 00:00:00";
+
+/// As if everything had been shared with `sharee` only since `time`
+async fn shared_since(context: &TestStoreContext, sharee: &str, time: &str) {
+    for sql in [
+        "UPDATE calendar_shares SET created_at = ? WHERE sharee = ?",
+        "UPDATE addressbook_shares SET created_at = ? WHERE sharee = ?",
+    ] {
+        sqlx::query(sql)
+            .bind(time)
+            .bind(sharee)
+            .execute(&context.db)
+            .await
+            .unwrap();
+    }
+}
+
 fn if_match(etag: &str) -> IfMatch {
     IfMatch::from(etag.parse::<ETag>().unwrap())
 }
@@ -923,7 +941,7 @@ async fn test_resharing_is_synced() {
 
 #[rstest]
 #[tokio::test]
-async fn test_sharee_undoes_its_deletion() {
+async fn test_deleted_objects_can_be_added_again() {
     let context = setup().await;
     share_with(&context, "carol").await;
     owner_put(&context, "e", object("e", &format!("SUMMARY:x\r\n{ALARM}"))).await;
@@ -931,17 +949,23 @@ async fn test_sharee_undoes_its_deletion() {
     copy_put(&context, "carol", "e", with_alarm())
         .await
         .unwrap();
+    let everyones_alarms = async |id: &str, summary: &str| {
+        let ics = stored(&context, id).await;
+        assert!(
+            ics.contains(&format!("SUMMARY:{summary}\r\n")) && ics.contains("Owner alarm"),
+            "{ics}"
+        );
+        let ics = ics_of(&context, "carol", id).await;
+        assert!(ics.contains("Sharee alarm"), "{ics}");
+        assert!(!ics_of(&context, SHAREE, id).await.contains("VALARM"));
+    };
+    let owner_delete = async |id: &str| {
+        let deleted = context.cal_store.delete_object(OWNER, CAL, id, true).await;
+        deleted.unwrap();
+    };
 
+    // By who deleted it
     copy_delete(&context, SHAREE, "e").await.unwrap();
-    // Only who deleted it may undo that
-    copy_rule(
-        copy_put(&context, "carol", "e", object("e", "")).await,
-        CopyRule::TrashHref,
-    );
-    copy_rule(
-        copy_put(&context, "carol", "e2", object("e", "")).await,
-        CopyRule::ForeignUid,
-    );
     copy_rule(
         copy_put(&context, SHAREE, "e", object("other", "")).await,
         CopyRule::UidChanged,
@@ -949,20 +973,14 @@ async fn test_sharee_undoes_its_deletion() {
     copy_put(&context, SHAREE, "e", object("e", "SUMMARY:Back\r\n"))
         .await
         .unwrap();
-    // The alarms of the others are still there
-    assert!(
-        ics_of(&context, "carol", "e")
-            .await
-            .contains("Sharee alarm")
-    );
-    let ics = stored(&context, "e").await;
-    assert!(
-        ics.contains("SUMMARY:Back") && ics.contains("Owner alarm"),
-        "{ics}"
-    );
+    everyones_alarms("e", "Back").await;
 
-    // Under a new name the object moves, also in the sync of the owner
-    copy_delete(&context, SHAREE, "e").await.unwrap();
+    // By somebody else, also under a new name: then the object moves, also in the sync of the owner
+    copy_delete(&context, "carol", "e").await.unwrap();
+    copy_rule(
+        copy_put(&context, SHAREE, "e", object("e", "CLASS:PRIVATE\r\n")).await,
+        CopyRule::Class,
+    );
     let token = synctoken(&context).await;
     copy_put(&context, SHAREE, "e2", object("e", "SUMMARY:Moved\r\n"))
         .await
@@ -971,63 +989,236 @@ async fn test_sharee_undoes_its_deletion() {
         view(&context, SHAREE, "e").await,
         Err(Error::NotFound)
     ));
-    assert!(
-        ics_of(&context, "carol", "e2")
-            .await
-            .contains("Sharee alarm")
-    );
-    let ics = stored(&context, "e2").await;
-    assert!(
-        ics.contains("SUMMARY:Moved") && ics.contains("Owner alarm"),
-        "{ics}"
-    );
+    everyones_alarms("e2", "Moved").await;
     assert_eq!(logged_since(&context, token).await, vec!["e2"]);
-
-    // Only the last deletion counts, also within the same second
-    copy_delete(&context, SHAREE, "e2").await.unwrap();
-    context
-        .cal_store
-        .restore_object(OWNER, CAL, "e2")
-        .await
-        .unwrap();
-    copy_delete(&context, "carol", "e2").await.unwrap();
-    copy_rule(
-        copy_put(&context, SHAREE, "e2", object("e", "")).await,
-        CopyRule::TrashHref,
-    );
-    copy_put(&context, "carol", "e2", object("e", ""))
-        .await
-        .unwrap();
-    copy_delete(&context, SHAREE, "e2").await.unwrap();
-    context
-        .cal_store
-        .delete_object(OWNER, CAL, "e2", true)
-        .await
-        .unwrap();
-    copy_rule(
-        copy_put(&context, SHAREE, "e2", object("e", "")).await,
-        CopyRule::TrashHref,
-    );
-    context
-        .cal_store
-        .restore_object(OWNER, CAL, "e2")
-        .await
-        .unwrap();
-
-    // What the owner deletes stays deleted, also after an earlier undo
-    context
-        .cal_store
-        .delete_object(OWNER, CAL, "e2", true)
-        .await
-        .unwrap();
-    copy_rule(
-        copy_put(&context, SHAREE, "e2", object("e", "")).await,
-        CopyRule::TrashHref,
-    );
+    // Who is second under yet another name
     copy_rule(
         copy_put(&context, SHAREE, "e3", object("e", "")).await,
         CopyRule::ForeignUid,
     );
+
+    // What the owner deleted
+    for id in ["e2", "e3"] {
+        owner_delete("e2").await;
+        copy_put(&context, SHAREE, id, object("e", "SUMMARY:Again\r\n"))
+            .await
+            .unwrap();
+        everyones_alarms(id, "Again").await;
+    }
+
+    // By the owner, with the alarms it sends
+    copy_delete(&context, SHAREE, "e3").await.unwrap();
+    let token = synctoken(&context).await;
+    owner_put(
+        &context,
+        "e4",
+        object("e", &format!("SUMMARY:Owner\r\n{ALARM}")),
+    )
+    .await;
+    everyones_alarms("e4", "Owner").await;
+    assert_eq!(logged_since(&context, token).await, vec!["e4"]);
+    copy_rule(
+        context
+            .cal_store
+            .put_object(OWNER, CAL, "e5", object("e", ""), true)
+            .await,
+        CopyRule::ForeignUid,
+    );
+
+    // After who created and deleted it has left
+    let by_carol = || object("c", "SUMMARY:Party\r\n");
+    copy_put(&context, "carol", "c", by_carol()).await.unwrap();
+    copy_delete(&context, "carol", "c").await.unwrap();
+    context
+        .principal_store
+        .remove_principal("carol")
+        .await
+        .unwrap();
+    for id in ["c", "c2"] {
+        copy_put(&context, SHAREE, id, by_carol()).await.unwrap();
+        assert!(ics_of(&context, SHAREE, id).await.contains("Party"));
+        owner_delete(id).await;
+    }
+}
+
+/// What a sharee did not see when it was deleted stays as it is. The answers are the same for
+/// what was hidden and for what was deleted before, so nobody learns which of them it is
+#[rstest]
+#[tokio::test]
+async fn test_unseen_deleted_objects_are_out_of_reach() {
+    let context = setup().await;
+    share_with(&context, "carol").await;
+    let set_policy = async |private, confidential| {
+        let policy = Policy::new(private, confidential).unwrap();
+        let set = context.share_store.set_visibility(OWNER, CAL, policy).await;
+        set.unwrap();
+    };
+    let refused = async |sharee: &str, id: &str| {
+        let before = stored(&context, id).await;
+        for class in ["", "CLASS:PRIVATE\r\n", "CLASS:CONFIDENTIAL\r\n"] {
+            copy_rule(
+                copy_put(&context, sharee, id, object(id, class)).await,
+                CopyRule::TrashHref,
+            );
+            copy_rule(
+                copy_put(&context, sharee, "new", object(id, class)).await,
+                CopyRule::ForeignUid,
+            );
+        }
+        copy_rule(
+            copy_put(&context, sharee, id, object("new", "")).await,
+            CopyRule::TrashHref,
+        );
+        assert_eq!(stored(&context, id).await, before);
+        let live = context.cal_store.get_object(OWNER, CAL, id, false).await;
+        assert!(matches!(live, Err(Error::NotFound)));
+    };
+
+    // Of the owner, at every level below the full one
+    for (id, class) in [
+        ("open", ""),
+        ("private", "CLASS:PRIVATE\r\n"),
+        ("confidential", "CLASS:CONFIDENTIAL\r\n"),
+    ] {
+        owner_put(&context, id, object(id, class)).await;
+        let deleted = context.cal_store.delete_object(OWNER, CAL, id, true).await;
+        deleted.unwrap();
+    }
+    for level in 0..FULL {
+        set_policy(level, 0).await;
+        refused(SHAREE, "private").await;
+        refused(SHAREE, "confidential").await;
+    }
+    // Of a sharee: for the owner too
+    copy_put(
+        &context,
+        SHAREE,
+        "bobs",
+        object("bobs", "CLASS:PRIVATE\r\n"),
+    )
+    .await
+    .unwrap();
+    copy_delete(&context, SHAREE, "bobs").await.unwrap();
+    let before = stored(&context, "bobs").await;
+    for (id, rule) in [("bobs", CopyRule::Level), ("new", CopyRule::ForeignUid)] {
+        copy_rule(
+            context
+                .cal_store
+                .put_object(OWNER, CAL, id, object("bobs", ""), true)
+                .await,
+            rule,
+        );
+    }
+    assert_eq!(stored(&context, "bobs").await, before);
+    set_policy(FULL, FULL).await;
+    refused("carol", "bobs").await;
+
+    // The calendar was shared with it after the deletion
+    shared_since(&context, SHAREE, LATER).await;
+    for id in ["open", "private", "confidential"] {
+        refused(SHAREE, id).await;
+    }
+    // Its own it saw before that share
+    copy_put(
+        &context,
+        SHAREE,
+        "bobs2",
+        object("bobs", "CLASS:PRIVATE\r\n"),
+    )
+    .await
+    .unwrap();
+    assert!(view(&context, "carol", "bobs2").await.is_err());
+
+    // With full access to private objects they are as all others, and keep their CLASS
+    for (id, class) in [
+        ("private", "CLASS:PRIVATE\r\n"),
+        ("confidential", "CLASS:CONFIDENTIAL\r\n"),
+    ] {
+        copy_rule(
+            copy_put(&context, "carol", id, object(id, "")).await,
+            CopyRule::Class,
+        );
+        copy_put(&context, "carol", id, object(id, class))
+            .await
+            .unwrap();
+        assert!(owner_view(&context, id).await.is_ok());
+    }
+}
+
+/// Several people add a deleted object or contact again at the same time, all under new names or
+/// all only if there is none: it is there once, and the others get to know why
+#[rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn test_adding_again_at_the_same_time(#[case] new_names: bool) {
+    let context = setup().await;
+    let sharees: Vec<_> = (0..8).map(|n| format!("s{n}")).collect();
+    for sharee in &sharees {
+        share_with(&context, sharee).await;
+        let shares = &context.share_store;
+        shares
+            .share_addressbook(OWNER, "book", sharee, Access::Write, None)
+            .await
+            .unwrap();
+    }
+    let card = || {
+        let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:e\r\nFN:x\r\nEND:VCARD\r\n";
+        AddressObject::from_vcf(vcf.to_owned()).unwrap()
+    };
+    owner_put(&context, "e", object("e", "")).await;
+    AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", "e", card(), true)
+        .await
+        .unwrap();
+    copy_delete(&context, SHAREE, "e").await.unwrap();
+    AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", "e", true)
+        .await
+        .unwrap();
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for sharee in sharees {
+        let context = context.clone();
+        tasks.spawn(async move {
+            let id = if new_names { sharee.as_str() } else { "e" };
+            let any = IfNoneMatch::any();
+            let conditions = || Preconditions {
+                if_match: None,
+                if_none_match: Some(&any),
+            };
+            let shares = &context.share_store;
+            let event = shares
+                .put_copy_object(OWNER, CAL, &sharee, id, object("e", ""), conditions())
+                .await;
+            let contact = shares
+                .put_copy_address_object(OWNER, "book", &sharee, id, card(), conditions())
+                .await;
+            [event, contact]
+        });
+    }
+    let results = tasks.join_all().await;
+    for kind in 0..2 {
+        let mut added = 0;
+        for result in &results {
+            match &result[kind] {
+                Ok(_) => added += 1,
+                Err(Error::CopyRule(CopyRule::ForeignUid)) if new_names => {}
+                Err(Error::PreconditionFailed) if !new_names => {}
+                Err(err) => panic!("{err:?}"),
+            }
+        }
+        assert_eq!(added, 1);
+    }
+    assert_eq!(
+        context
+            .cal_store
+            .get_objects(OWNER, CAL)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let contacts = AddressbookReadStore::get_objects(&context.addr_store, OWNER, "book").await;
+    assert_eq!(contacts.unwrap().len(), 1);
 }
 
 #[rstest]
@@ -1141,6 +1332,7 @@ async fn test_write_rules() {
         .delete_object(OWNER, CAL, "trashed", true)
         .await
         .unwrap();
+    shared_since(&context, SHAREE, LATER).await;
     owner_put(
         &context,
         "private",
@@ -1162,7 +1354,7 @@ async fn test_write_rules() {
         put("live", object("other-uid", "")).await,
         CopyRule::UidChanged,
     );
-    // The name of an object in the owner's trash bin: never overwritten nor revived
+    // The same for its name, as it was deleted before the sharee could see it
     copy_rule(
         put("trashed", object("trashed-uid", "")).await,
         CopyRule::TrashHref,
@@ -1276,20 +1468,15 @@ async fn test_races_with_the_owner() {
     owner_put(&context, "e", object("e", "SUMMARY:Changed\r\n")).await;
     assert!(matches!(put(true).await, Err(Error::PreconditionFailed)));
 
-    // The owner moves it to the trash bin: never revived
+    // The owner moves it to the trash bin: the old ETag fails, but the sharee can add it again
     context
         .cal_store
         .delete_object(OWNER, CAL, "e", true)
         .await
         .unwrap();
-    copy_rule(put(false).await, CopyRule::TrashHref);
-    assert!(
-        context
-            .cal_store
-            .get_object(OWNER, CAL, "e", false)
-            .await
-            .is_err()
-    );
+    assert!(matches!(put(true).await, Err(Error::PreconditionFailed)));
+    put(false).await.unwrap();
+    assert!(stored(&context, "e").await.contains("SUMMARY:Sharee"));
 }
 
 #[rstest]
@@ -1507,40 +1694,31 @@ async fn test_contacts_through_a_share() {
             .await
             .is_ok()
     );
-    // The sharee may undo its own deletion, not one of the owner
-    put("c", card("Third")).await.unwrap();
-    assert!(
-        shared::address_object(&context.addr_store, &resolved, "c", false)
+    let get = |id| AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", id, false);
+    let owner_delete = async |id| {
+        AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", id, true)
             .await
-            .unwrap()
-            .get_vcf()
-            .contains("Third")
-    );
-    AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", "c", true)
-        .await
-        .unwrap();
-    copy_rule(put("c", card("Fourth")).await, CopyRule::TrashHref);
-    // Not under another name either
-    copy_rule(put("c2", card("Fourth")).await, CopyRule::ForeignUid);
-
-    // Its own deletion it can undo under another name: the contact moves
-    AddressbookWriteStore::restore_object(&context.addr_store, OWNER, "book", "c")
-        .await
-        .unwrap();
-    shared::delete_address_object(
-        &context.addr_store,
-        &context.share_store,
-        &resolved,
-        "c",
-        false,
-        Preconditions::default(),
-    )
-    .await
-    .unwrap();
+            .unwrap();
+    };
+    // Everyone may add it again, also what the owner deleted, and under another name: then it moves
+    put("c", card("Third")).await.unwrap();
+    owner_delete("c").await;
+    put("c", card("Fourth")).await.unwrap();
+    assert!(get("c").await.unwrap().get_vcf().contains("Fourth"));
+    owner_delete("c").await;
     put("c2", card("Fifth")).await.unwrap();
-    let get = |id| AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", id, true);
     assert!(get("c2").await.unwrap().get_vcf().contains("Fifth"));
-    assert!(matches!(get("c").await, Err(Error::NotFound)));
+    let old = AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", true).await;
+    assert!(matches!(old, Err(Error::NotFound)));
+    // Only once
+    copy_rule(put("c3", card("Sixth")).await, CopyRule::ForeignUid);
+
+    // Not what was deleted before the book was shared with it
+    owner_delete("c2").await;
+    shared_since(&context, SHAREE, LATER).await;
+    copy_rule(put("c2", card("Sixth")).await, CopyRule::TrashHref);
+    copy_rule(put("c3", card("Sixth")).await, CopyRule::ForeignUid);
+    assert!(matches!(get("c2").await, Err(Error::NotFound)));
 }
 
 #[rstest]

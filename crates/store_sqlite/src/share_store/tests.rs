@@ -1129,6 +1129,61 @@ async fn test_calendar_visibility_migration_keeps_shares() {
     );
 }
 
+/// Alarms and what is in the trash bin are kept when who deleted it is not stored anymore, and a
+/// sharee can still undo its own deletion
+#[rstest]
+#[tokio::test]
+async fn test_migration_without_who_deleted_something() {
+    let db = migrated_without(&["_restore_by_all_writers."]).await;
+    execute(
+        &db,
+        &[
+            "INSERT INTO principals (id, principal_type) VALUES ('user', 'individual'), ('bob', 'individual')",
+            "INSERT INTO calendars (principal, id, push_topic, comp_event, comp_todo, comp_journal) VALUES ('user', 'cal', 't1', 1, 1, 0)",
+            "INSERT INTO calendar_shares (owner, cal_id, sharee, name, access, created_at) VALUES ('user', 'cal', 'bob', 'cal_shared_by_user', 'write', '2026-01-01 00:00:00')",
+            "INSERT INTO addressbooks (principal, id, push_topic) VALUES ('user', 'book', 't2')",
+            "INSERT INTO addressbook_shares (owner, addressbook_id, sharee, name, access, created_at) VALUES ('user', 'book', 'bob', 'book_shared_by_user', 'write', '2026-01-01 00:00:00')",
+            "INSERT INTO addressobjects (principal, addressbook_id, id, vcf, deleted_at) VALUES ('user', 'book', 'c', 'BEGIN:VCARD', '2026-01-02 00:00:00')",
+            "INSERT INTO addressbook_object_sharees VALUES ('user', 'book', 'c', 'bob', '2026-01-02 00:00:00')",
+        ],
+    )
+    .await;
+    let object = CalendarObject::example_1();
+    sqlx::query("INSERT INTO calendarobjects (principal, cal_id, id, uid, ics, object_type, deleted_at) VALUES ('user', 'cal', 'o', ?, ?, 0, '2026-01-02 00:00:00')")
+        .bind(object.get_uid())
+        .bind(object.get_ics())
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO calendar_object_sharees VALUES ('user', 'cal', 'o', 'bob', ?, 'alarms', '2026-01-02 00:00:00')")
+        .bind(object.get_uid())
+        .execute(&db)
+        .await
+        .unwrap();
+
+    sqlx::migrate!("./migrations").run(&db).await.unwrap();
+
+    assert_eq!(
+        rows(&db, "SELECT alarms FROM calendar_object_sharees").await,
+        ["alarms"]
+    );
+    for table in [
+        "SELECT deleted_at FROM calendarobjects",
+        "SELECT deleted_at FROM addressobjects",
+    ] {
+        assert_eq!(rows(&db, table).await, ["2026-01-02 00:00:00"]);
+    }
+    let (send, _recv) = tokio::sync::mpsc::channel(1);
+    let shares = crate::SqliteShareStore::new(db.clone(), send);
+    let conditions = Preconditions::default();
+    shares
+        .put_copy_object("user", "cal", "bob", "o", object, conditions)
+        .await
+        .unwrap();
+    let live = "SELECT id FROM calendarobjects WHERE deleted_at IS NULL";
+    assert_eq!(rows(&db, live).await, ["o"]);
+}
+
 /// Removing a principal with its collections: everything it owns goes, for the sharees too, and
 /// nothing of anybody else, except what only it could see
 #[rstest]

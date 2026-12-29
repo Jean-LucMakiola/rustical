@@ -1046,47 +1046,29 @@ impl ShareStore for SqliteShareStore {
             .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(crate::Error::from)?;
-        Self::check_calendar_write(&mut tx, owner, cal_id, sharee).await?;
+        let shared_since = Self::check_calendar_write(&mut tx, owner, cal_id, sharee).await?;
         let topic = Self::writable_calendar(&mut tx, owner, cal_id).await?;
         let policy = Self::get_visibility_impl(&mut tx, owner, cal_id).await?;
         let uid = object.get_uid();
-        // Clients may undo their deletion under a new name: then the object moves there
-        sqlx::query!(
-            r#"UPDATE calendarobjects AS o SET id = ?1
-                WHERE (o.principal, o.cal_id, o.uid) = (?2, ?3, ?4) AND o.id != ?1
-                    AND EXISTS (
-                        SELECT 1 FROM calendar_object_sharees AS p
-                            WHERE (p.owner, p.cal_id, p.object_id, p.uid) = (o.principal, o.cal_id, o.id, o.uid)
-                            AND p.sharee = ?5 AND p.trashed_at = o.deleted_at)
-                    AND NOT EXISTS (
-                        SELECT 1 FROM calendarobjects WHERE (principal, cal_id, id) = (?2, ?3, ?1))"#,
-            object_id,
-            owner,
-            cal_id,
-            uid,
-            sharee
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
+        // Clients may add an object again under a new name: then the one in the trash bin moves there
         let row = sqlx::query!(
-            r#"SELECT o.uid, o.ics, o.deleted_at IS NOT NULL AS "deleted!: bool",
-                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
-                FROM calendarobjects AS o
-                LEFT JOIN calendar_object_sharees AS p
-                    ON (p.owner, p.cal_id, p.object_id, p.uid) = (o.principal, o.cal_id, o.id, o.uid)
-                    AND p.sharee = ?
-                WHERE (o.principal, o.cal_id, o.id) = (?, ?, ?)"#,
-            sharee,
+            r#"SELECT id, uid, ics, deleted_at AS "deleted_at: NaiveDateTime" FROM calendarobjects
+                WHERE (principal, cal_id) = (?1, ?2) AND (id = ?3 OR uid = ?4)
+                ORDER BY id = ?3 DESC LIMIT 1"#,
             owner,
             cal_id,
-            object_id
+            object_id,
+            uid
         )
         .fetch_optional(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
-        let personal =
-            Self::personal_data_impl(&mut tx, owner, cal_id, sharee, Some(object_id)).await?;
+        let personal = match &row {
+            Some(row) => {
+                Self::personal_data_impl(&mut tx, owner, cal_id, sharee, Some(&row.id)).await?
+            }
+            None => vec![],
+        };
         let personal = personal.first();
         // Who creates an object always sees it, also as CLASS:PRIVATE
         let creator = match &row {
@@ -1094,29 +1076,47 @@ impl ShareStore for SqliteShareStore {
             Some(_) => personal.map_or(Creator::Owner, |data| data.creator),
         };
 
+        // The object to replace, with the name it has now
         let stored = match row {
-            // What the owner moved to the trash bin is never overwritten nor revived
-            Some(row) if row.deleted && !row.own_deletion => {
-                return Err(CopyRule::TrashHref.into());
+            None => {
+                preconditions.check(None)?;
+                None
             }
             Some(row) => {
-                let stored = CalendarObject::from_ics(row.ics)?;
-                if visibility::personal_level(&stored, policy, creator) < FULL {
-                    return Err(CopyRule::Level.into());
+                let stored = CalendarObject::from_ics(row.ics);
+                if let Some(deleted_at) = row.deleted_at {
+                    preconditions.check(None)?;
+                    // Only what the sharee saw when it was deleted. The answer to all others is
+                    // the same, or it would tell that there is a hidden object
+                    let seen = (creator == Creator::Viewer || shared_since <= deleted_at)
+                        && stored.as_ref().is_ok_and(|stored| {
+                            visibility::personal_level(stored, policy, creator) == FULL
+                        });
+                    if !seen {
+                        return Err(if row.id == object_id {
+                            CopyRule::TrashHref.into()
+                        } else {
+                            CopyRule::ForeignUid.into()
+                        });
+                    }
+                } else if row.id != object_id {
+                    preconditions.check(None)?;
+                    return Err(CopyRule::ForeignUid.into());
                 }
-                let seen = if row.deleted {
-                    // Undo of the sharee's own deletion: for it there is no object now
-                    None
-                } else {
-                    visibility::personal_view(
+                let stored = stored?;
+                if row.deleted_at.is_none() {
+                    if visibility::personal_level(&stored, policy, creator) < FULL {
+                        return Err(CopyRule::Level.into());
+                    }
+                    let seen = visibility::personal_view(
                         &stored,
                         policy,
                         creator,
                         personal.and_then(|data| data.alarms.as_deref()),
-                    )
-                };
-                preconditions.check(seen.as_ref().map(CalendarObject::get_etag).as_deref())?;
-                if object.get_uid() != row.uid {
+                    );
+                    preconditions.check(seen.as_ref().map(CalendarObject::get_etag).as_deref())?;
+                }
+                if uid != row.uid {
                     return Err(CopyRule::UidChanged.into());
                 }
                 // It would hide the object from the others, also from who created it, or show it
@@ -1125,35 +1125,22 @@ impl ShareStore for SqliteShareStore {
                 {
                     return Err(CopyRule::Class.into());
                 }
-                Some(stored)
-            }
-            None => {
-                preconditions.check(None)?;
-                let uid = object.get_uid();
-                let taken = sqlx::query_scalar!(
-                    r#"SELECT EXISTS(SELECT 1 FROM calendarobjects WHERE (principal, cal_id, uid) = (?, ?, ?)) AS "taken!: bool""#,
-                    owner,
-                    cal_id,
-                    uid
-                )
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(crate::Error::from)?;
-                if taken {
-                    return Err(CopyRule::ForeignUid.into());
-                }
-                None
+                Some((row.id, stored))
             }
         };
 
         // The alarms in the object are the owner's and kept; those sent are the sharee's own
         let alarms = visibility::alarms_of(&object);
-        let merged = visibility::with_stored_alarms(&object, stored.as_ref()).ok_or_else(|| {
-            Error::Other(
-                std::io::Error::other(format!("calendar object {object_id} cannot be merged"))
-                    .into(),
-            )
-        })?;
+        let merged =
+            visibility::with_stored_alarms(&object, stored.as_ref().map(|(_, stored)| stored))
+                .ok_or_else(|| {
+                    Error::Other(
+                        std::io::Error::other(format!(
+                            "calendar object {object_id} cannot be merged"
+                        ))
+                        .into(),
+                    )
+                })?;
         let ObjectColumns {
             uid,
             ics,
@@ -1162,11 +1149,12 @@ impl ShareStore for SqliteShareStore {
             etag,
             object_type,
         } = ObjectColumns::of(&merged);
-        let written = if stored.is_some() {
+        let written = if let Some((stored_id, _)) = &stored {
             sqlx::query!(
                 r#"UPDATE calendarobjects
-                    SET uid = ?, ics = ?, first_occurence = date(?), last_occurence = date(?), etag = ?, object_type = ?, updated_at = datetime(), deleted_at = NULL
+                    SET id = ?, uid = ?, ics = ?, first_occurence = date(?), last_occurence = date(?), etag = ?, object_type = ?, updated_at = datetime(), deleted_at = NULL
                     WHERE (principal, cal_id, id) = (?, ?, ?)"#,
+                object_id,
                 uid,
                 ics,
                 first_occurence,
@@ -1175,7 +1163,7 @@ impl ShareStore for SqliteShareStore {
                 object_type,
                 owner,
                 cal_id,
-                object_id
+                stored_id
             )
             .execute(&mut *tx)
             .await
@@ -1206,7 +1194,7 @@ impl ShareStore for SqliteShareStore {
             r#"INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, "uid", alarms)
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE
-                SET "uid" = excluded."uid", alarms = excluded.alarms, trashed_at = NULL"#,
+                SET "uid" = excluded."uid", alarms = excluded.alarms"#,
             owner,
             cal_id,
             object_id,
@@ -1304,34 +1292,6 @@ impl ShareStore for SqliteShareStore {
         .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
-        // Only who deleted an object last can undo that
-        sqlx::query!(
-            r#"UPDATE calendar_object_sharees SET trashed_at = NULL
-                WHERE (owner, cal_id, object_id) = (?, ?, ?)"#,
-            owner,
-            cal_id,
-            object_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
-        // So that the sharee, and only it, can undo this
-        sqlx::query!(
-            r#"INSERT INTO calendar_object_sharees (owner, cal_id, object_id, sharee, "uid", trashed_at)
-                SELECT principal, cal_id, id, ?, "uid", deleted_at FROM calendarobjects
-                    WHERE (principal, cal_id, id) = (?, ?, ?)
-                ON CONFLICT (owner, cal_id, sharee, object_id) DO UPDATE
-                SET alarms = CASE WHEN "uid" = excluded."uid" THEN alarms END,
-                    "uid" = excluded."uid",
-                    trashed_at = excluded.trashed_at"#,
-            sharee,
-            owner,
-            cal_id,
-            object_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
         let sync_token = SqliteCalendarStore::log_object_operation(
             &mut tx,
             owner,
@@ -1360,19 +1320,21 @@ impl ShareStore for SqliteShareStore {
             .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(crate::Error::from)?;
-        Self::check_addressbook_write(&mut tx, owner, addressbook_id, sharee).await?;
+        let shared_since =
+            Self::check_addressbook_write(&mut tx, owner, addressbook_id, sharee).await?;
         let topic = Self::live_addressbook(&mut tx, owner, addressbook_id).await?;
-        Self::claim_trashed_contact(&mut tx, owner, addressbook_id, sharee, object_id, &object)
-            .await?;
+        Self::claim_trashed_contact(
+            &mut tx,
+            owner,
+            addressbook_id,
+            shared_since,
+            object_id,
+            &object,
+        )
+        .await?;
         let row = sqlx::query!(
-            r#"SELECT o.vcf, o.deleted_at IS NOT NULL AS "deleted!: bool",
-                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
-                FROM addressobjects AS o
-                LEFT JOIN addressbook_object_sharees AS p
-                    ON (p.owner, p.addressbook_id, p.object_id) = (o.principal, o.addressbook_id, o.id)
-                    AND p.sharee = ?
-                WHERE (o.principal, o.addressbook_id, o.id) = (?, ?, ?)"#,
-            sharee,
+            r#"SELECT vcf, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
+                WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
             owner,
             addressbook_id,
             object_id
@@ -1382,13 +1344,14 @@ impl ShareStore for SqliteShareStore {
         .map_err(crate::Error::from)?;
         let vcf = object.get_vcf();
         match row {
-            Some(row) if row.deleted && !row.own_deletion => {
+            // Deleted before the sharee could see it
+            Some(row) if row.deleted_at.is_some_and(|at| at < shared_since) => {
                 return Err(CopyRule::TrashHref.into());
             }
             Some(row) => {
                 let stored = AddressObject::from_vcf(row.vcf)?;
-                // Undo of the sharee's own deletion: for it there is no contact now
-                let seen = (!row.deleted).then(|| stored.get_etag());
+                // For the sharee there is no contact now if it was deleted
+                let seen = row.deleted_at.is_none().then(|| stored.get_etag());
                 preconditions.check(seen.as_deref())?;
                 sqlx::query!(
                     r#"UPDATE addressobjects SET vcf = ?, updated_at = datetime(), deleted_at = NULL
@@ -1422,18 +1385,6 @@ impl ShareStore for SqliteShareStore {
                 }
             }
         }
-        // The contact is live: there is no deletion to undo anymore
-        sqlx::query!(
-            r#"DELETE FROM addressbook_object_sharees
-                WHERE (owner, addressbook_id, object_id, sharee) = (?, ?, ?, ?)"#,
-            owner,
-            addressbook_id,
-            object_id,
-            sharee
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
         let sync_token = SqliteAddressbookStore::log_object_operation(
             &mut tx,
             owner,
@@ -1486,32 +1437,6 @@ impl ShareStore for SqliteShareStore {
         .execute(&mut *tx)
         .await
         .map_err(crate::Error::from)?;
-        // Only who deleted a contact last can undo that
-        sqlx::query!(
-            r#"DELETE FROM addressbook_object_sharees
-                WHERE (owner, addressbook_id, object_id) = (?, ?, ?)"#,
-            owner,
-            addressbook_id,
-            object_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
-        // So that the sharee, and only it, can undo this
-        sqlx::query!(
-            r#"INSERT INTO addressbook_object_sharees (owner, addressbook_id, object_id, sharee, trashed_at)
-                SELECT principal, addressbook_id, id, ?, deleted_at FROM addressobjects
-                    WHERE (principal, addressbook_id, id) = (?, ?, ?)
-                ON CONFLICT (owner, addressbook_id, sharee, object_id) DO UPDATE
-                SET trashed_at = excluded.trashed_at"#,
-            sharee,
-            owner,
-            addressbook_id,
-            object_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
         let sync_token = SqliteAddressbookStore::log_object_operation(
             &mut tx,
             owner,
@@ -1539,31 +1464,32 @@ impl SqliteShareStore {
         }
     }
 
-    /// Undo of a deletion under a new name, as for calendar objects: a contact with the UID of
-    /// `object` that `sharee` moved to the trash bin gets the name `object_id`. If somebody else
-    /// deleted it, it stays deleted ([`CopyRule::ForeignUid`]).
+    /// Adding a deleted contact again under a new name, as for calendar objects: a contact in the
+    /// trash bin with the UID of `object` gets the name `object_id`. [`CopyRule::ForeignUid`] if it
+    /// was deleted before `shared_since`, or if a live contact has the UID (somebody was faster).
     async fn claim_trashed_contact(
         conn: &mut SqliteConnection,
         owner: &str,
         addressbook_id: &str,
-        sharee: &str,
+        shared_since: NaiveDateTime,
         object_id: &str,
         object: &AddressObject,
     ) -> Result<(), Error> {
         let Some(uid) = object.get_uid() else {
             return Ok(());
         };
-        let name_used = sqlx::query_scalar!(
-            r#"SELECT EXISTS(SELECT 1 FROM addressobjects
-                WHERE (principal, addressbook_id, id) = (?, ?, ?)) AS "used!: bool""#,
+        // Whether the contact with this name is in the trash bin, if there is one
+        let named = sqlx::query_scalar!(
+            r#"SELECT deleted_at IS NOT NULL AS "deleted!: bool" FROM addressobjects
+                WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
             owner,
             addressbook_id,
             object_id
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await
         .map_err(crate::Error::from)?;
-        if name_used {
+        if named == Some(false) {
             return Ok(());
         }
         // The UID is only in the text of a contact: its start selects the few to parse. It is
@@ -1573,44 +1499,43 @@ impl SqliteShareStore {
             .take_while(|c| c.is_ascii_alphanumeric() || "-:.@_".contains(*c))
             .take(30)
             .collect();
-        let trashed = sqlx::query!(
-            r#"SELECT o.id, o.vcf,
-                    p.trashed_at IS NOT NULL AND p.trashed_at = o.deleted_at AS "own_deletion!: bool"
-                FROM addressobjects AS o
-                LEFT JOIN addressbook_object_sharees AS p
-                    ON (p.owner, p.addressbook_id, p.object_id) = (o.principal, o.addressbook_id, o.id)
-                    AND p.sharee = ?
-                WHERE (o.principal, o.addressbook_id) = (?, ?) AND o.deleted_at IS NOT NULL
-                    AND instr(o.vcf, ?) > 0
-                ORDER BY o.deleted_at DESC"#,
-            sharee,
+        let same_uid: Vec<_> = sqlx::query!(
+            r#"SELECT id, vcf, deleted_at AS "deleted_at: NaiveDateTime" FROM addressobjects
+                WHERE (principal, addressbook_id) = (?, ?) AND id != ? AND instr(vcf, ?) > 0
+                ORDER BY deleted_at DESC"#,
             owner,
             addressbook_id,
+            object_id,
             start
         )
         .fetch_all(&mut *conn)
         .await
-        .map_err(crate::Error::from)?;
-        let trashed: Vec<_> = trashed
-            .into_iter()
-            .filter(|row| {
-                AddressObject::from_vcf(row.vcf.clone())
-                    .is_ok_and(|stored| stored.get_uid() == Some(uid))
-            })
-            .collect();
-        let Some(own) = trashed.iter().find(|row| row.own_deletion) else {
-            return if trashed.is_empty() {
-                Ok(())
-            } else {
-                Err(CopyRule::ForeignUid.into())
-            };
+        .map_err(crate::Error::from)?
+        .into_iter()
+        .filter(|row| {
+            AddressObject::from_vcf(row.vcf.clone())
+                .is_ok_and(|stored| stored.get_uid() == Some(uid))
+        })
+        .collect();
+        if same_uid.iter().any(|row| row.deleted_at.is_none()) {
+            return Err(CopyRule::ForeignUid.into());
+        }
+        if named.is_some() {
+            return Ok(());
+        }
+        // The one deleted last
+        let Some(trashed) = same_uid.first() else {
+            return Ok(());
         };
+        if trashed.deleted_at.is_some_and(|at| at < shared_since) {
+            return Err(CopyRule::ForeignUid.into());
+        }
         sqlx::query!(
             r#"UPDATE addressobjects SET id = ? WHERE (principal, addressbook_id, id) = (?, ?, ?)"#,
             object_id,
             owner,
             addressbook_id,
-            own.id
+            trashed.id
         )
         .execute(&mut *conn)
         .await
@@ -1739,15 +1664,17 @@ impl SqliteShareStore {
     }
 
     /// That `sharee` still has write access to the calendar, checked in the transaction of the
-    /// write: [`Error::NotFound`] if the share is gone, [`Error::Forbidden`] if it only reads
+    /// write: [`Error::NotFound`] if the share is gone, [`Error::Forbidden`] if it only reads.
+    /// Returns since when it is shared
     async fn check_calendar_write(
         tx: &mut Transaction<'_, Sqlite>,
         owner: &str,
         cal_id: &str,
         sharee: &str,
-    ) -> Result<(), Error> {
-        let access = sqlx::query_scalar!(
-            r#"SELECT access FROM calendar_shares WHERE (owner, cal_id, sharee) = (?, ?, ?)"#,
+    ) -> Result<NaiveDateTime, Error> {
+        let share = sqlx::query!(
+            r#"SELECT access, created_at AS "created_at: NaiveDateTime" FROM calendar_shares
+                WHERE (owner, cal_id, sharee) = (?, ?, ?)"#,
             owner,
             cal_id,
             sharee
@@ -1756,8 +1683,8 @@ impl SqliteShareStore {
         .await
         .map_err(crate::Error::from)?
         .ok_or(Error::NotFound)?;
-        match access.parse()? {
-            Access::Write => Ok(()),
+        match share.access.parse()? {
+            Access::Write => Ok(share.created_at),
             Access::Read => Err(Error::Forbidden),
         }
     }
@@ -1768,9 +1695,10 @@ impl SqliteShareStore {
         owner: &str,
         addressbook_id: &str,
         sharee: &str,
-    ) -> Result<(), Error> {
-        let access = sqlx::query_scalar!(
-            r#"SELECT access FROM addressbook_shares WHERE (owner, addressbook_id, sharee) = (?, ?, ?)"#,
+    ) -> Result<NaiveDateTime, Error> {
+        let share = sqlx::query!(
+            r#"SELECT access, created_at AS "created_at: NaiveDateTime" FROM addressbook_shares
+                WHERE (owner, addressbook_id, sharee) = (?, ?, ?)"#,
             owner,
             addressbook_id,
             sharee
@@ -1779,8 +1707,8 @@ impl SqliteShareStore {
         .await
         .map_err(crate::Error::from)?
         .ok_or(Error::NotFound)?;
-        match access.parse()? {
-            Access::Write => Ok(()),
+        match share.access.parse()? {
+            Access::Write => Ok(share.created_at),
             Access::Read => Err(Error::Forbidden),
         }
     }

@@ -121,6 +121,19 @@ async fn test_family() {
         );
     }
 
+    // What one member deletes every other one who writes can add again, and it is theirs once
+    let status = as_member("dad", "DELETE", "dinner.ics", "").await.0;
+    assert!(status.is_success(), "{status}");
+    assert_eq!(
+        as_member("kid", "PUT", "dinner.ics", &dinner).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let status = as_member("mum", "PUT", "dinner.ics", &dinner).await.0;
+    assert!(status.is_success(), "{status}");
+    let (status, body) = as_member("dad", "PUT", "again.ics", &dinner).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("no-uid-conflict"), "{body}");
+
     // Blocked and back again: the calendar stays with the others meanwhile
     admin
         .ok("PATCH", "/v1/accounts/dad", Some(json!({"enabled": false})))

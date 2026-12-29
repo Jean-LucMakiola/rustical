@@ -136,13 +136,9 @@ const OTHER_COLUMNS: &[(&str, &[&str])] = &[
     ),
     (
         "calendar_object_sharees",
-        &["cal_id", "object_id", "uid", "alarms", "trashed_at"],
+        &["cal_id", "object_id", "uid", "alarms"],
     ),
     ("calendar_object_authors", &["cal_id", "object_id", "uid"]),
-    (
-        "addressbook_object_sharees",
-        &["addressbook_id", "object_id", "trashed_at"],
-    ),
     ("principal_emails", &["email"]),
     // By the push topic of the collection, not by principal
     (
@@ -263,13 +259,10 @@ async fn fill(db: &SqlitePool) {
                 VALUES ('{me}', 'book', '{you}', 'book_shared_by_{me}', 'write', '{me}');
             INSERT INTO calendar_visibility VALUES ('{me}', 'cal', 2, 1);
             INSERT INTO calendar_object_sharees
-                (owner, cal_id, object_id, sharee, uid, alarms, trashed_at)
-                VALUES ('{me}', 'cal', 'b', '{you}', 'b', 'alarms', '2026-01-01');
+                (owner, cal_id, object_id, sharee, uid, alarms)
+                VALUES ('{me}', 'cal', 'b', '{you}', 'b', 'alarms');
             INSERT INTO calendar_object_authors (owner, cal_id, object_id, uid, author)
                 VALUES ('{me}', 'cal', 'a', 'a', '{you}');
-            INSERT INTO addressbook_object_sharees
-                (owner, addressbook_id, object_id, sharee, trashed_at)
-                VALUES ('{me}', 'book', 'c', '{you}', '2026-01-01');
             INSERT INTO principal_aliases (alias, principal) VALUES ('{me}-before', '{me}');"
         );
     }

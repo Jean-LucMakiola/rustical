@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT access, created_at AS \"created_at: NaiveDateTime\" FROM addressbook_shares\n                WHERE (owner, addressbook_id, sharee) = (?, ?, ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "access",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressbook_shares",
+            "name": "access"
+          }
+        }
+      },
+      {
+        "name": "created_at: NaiveDateTime",
+        "ordinal": 1,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "addressbook_shares",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "741617bc58a797bc3e4ac1d4092e862f8c0e1403dcd5972c5d8e092a534b9915"
+}

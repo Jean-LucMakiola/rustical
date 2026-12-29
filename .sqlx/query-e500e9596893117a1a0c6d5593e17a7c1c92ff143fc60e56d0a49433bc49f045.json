@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM calendarobjects\n                WHERE (principal, cal_id, uid) = (?1, ?2, ?3) AND deleted_at IS NOT NULL\n                    AND NOT EXISTS (\n                        SELECT 1 FROM calendarobjects WHERE (principal, cal_id, id) = (?1, ?2, ?4))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendarobjects",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e500e9596893117a1a0c6d5593e17a7c1c92ff143fc60e56d0a49433bc49f045"
+}

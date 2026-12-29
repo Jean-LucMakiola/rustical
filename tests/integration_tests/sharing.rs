@@ -666,11 +666,7 @@ async fn test_writes_through_a_share() {
         &event_with("new-uid", ""),
     )
     .await;
-    assert_eq!(
-        answer.status,
-        StatusCode::CONFLICT,
-        "name in the owner's trash bin"
-    );
+    assert!(answer.status.is_success(), "deleted by the owner");
     let answer = call(
         &app,
         "PUT",
@@ -940,11 +936,18 @@ async fn test_writes_through_a_share() {
         &vcard("bob-card", "Again"),
     )
     .await;
-    assert_eq!(
-        answer.status,
-        StatusCode::CONFLICT,
-        "card in the owner's trash bin"
-    );
+    assert!(answer.status.is_success(), "deleted by the owner");
+    let answer = call(
+        &app,
+        "PUT",
+        &format!("{BOB_BOOK}/second.vcf"),
+        Some(BOB),
+        &[],
+        &vcard("bob-card", "Again"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "foreign UID");
+    assert!(answer.body.contains("has this UID"), "{}", answer.body);
 }
 
 #[rstest]

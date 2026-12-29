@@ -33,8 +33,6 @@ const PRINCIPAL_COLUMNS: &[(&str, &str, Option<&str>)] = &[
         "author",
         Some("events and tasks created for others"),
     ),
-    ("addressbook_object_sharees", "owner", None),
-    ("addressbook_object_sharees", "sharee", None),
     ("principal_emails", "principal", None),
     ("principal_aliases", "principal", Some("earlier ids")),
 ];

@@ -10,6 +10,7 @@ Hortula. The aim is to have none of this left once upstream has it.
 | `fix/*` | Single fixes offered upstream |
 | `feat/admin-api` | Disabling users, and the [admin API](docs/setup/admin-api.md) for the service that manages accounts. Cut from `hortula`. The commits about disabling and deleting users come first and do not need the rest, so they can be offered upstream on their own |
 | `feat/move-principal` | [Moving users to other ids](docs/setup/moving-principals.md), so that accounts named after the username at Zitadel can change to its id. Cut from `feat/admin-api` |
+| `fix/shared-deleted-items` | Everyone who writes in a shared collection can add again what somebody else deleted. Cut from `feat/move-principal`, but part of sharing: it belongs with `feat/sharing` upstream |
 | `hortula` | What runs: `feat/sharing`, this file and the image build |
 
 How sharing works: [for users and administrators](docs/setup/sharing.md),

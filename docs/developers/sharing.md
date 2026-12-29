@@ -49,8 +49,7 @@ resolves the path, checks the `Need` and uses `shared`. Add it to the route matr
 | `calendar_shares`, `addressbook_shares` | Collection and sharee | Access, name in the sharee's home, own display name, colour, order | Collection, sharee |
 | `calendar_visibility` | Calendar | Policy. No row means hidden for both | Calendar |
 | `principal_emails` | Principal | Address in lowercase, unique | Principal |
-| `calendar_object_sharees` | Object and sharee | The sharee's alarms, and `trashed_at` if the sharee deleted it last | Share, object |
-| `addressbook_object_sharees` | Contact and sharee | `trashed_at` | Share, contact |
+| `calendar_object_sharees` | Object and sharee | The sharee's alarms | Share, object |
 | `calendar_object_authors` | Object a sharee created | The author | Object. **Not** the share |
 
 - The object row stays as it was before sharing existed. The alarms in it are the owner's.
@@ -93,8 +92,8 @@ transaction.
 | Read-only share | `403` |
 | Object not fully visible (`CopyRule::Level`) | `403` |
 | Other `CLASS` than before, not by the author (`CopyRule::Class`) | `403` |
-| File name of an object the owner deleted (`CopyRule::TrashHref`) | `409` |
-| UID used by another object, also a hidden one (`CopyRule::ForeignUid`) | `no-uid-conflict` precondition |
+| File name of a deleted object that the sharee cannot add again (`CopyRule::TrashHref`) | `409` |
+| UID used by another object, also a hidden one or a deleted one that the sharee cannot add again (`CopyRule::ForeignUid`) | `409`, for calendars with the `no-uid-conflict` precondition |
 | Other UID under the same file name (`CopyRule::UidChanged`) | `409` |
 | `If-Match` or `If-None-Match`, compared with the sharee's view | `412` |
 
@@ -112,11 +111,21 @@ Thunderbird's `X-MOZ-LASTACK` and `X-MOZ-SNOOZE-TIME*` belong to the alarms. The
 to further occurrences is limited (`MAX_COPIED_ALARMS`), or a small request could grow without
 bound.
 
-### Undo
+### Adding deleted objects again
 
-Clients undo a deletion by writing the object again, some under a new file name. That is allowed
-if `trashed_at` of the sharee is the object's `deleted_at`. Every other deletion clears
-`trashed_at`, so only who deleted an object last can undo it.
+Clients write an object again to undo its deletion, or because they did not know about it, some
+under a new file name. The object in the trash bin is live again then, under the new name, with its
+author and everyone's alarms. Who deleted it does not matter. The sharee must have seen it:
+
+- its level is full for the sharee, with today's policy,
+- and the share is not younger than the deletion (`created_at`), unless the sharee is the author.
+
+The second condition also keeps a secret. Without it, somebody who is new could tell a hidden object
+from a deleted one: only the hidden one would be refused. So both get the same answer, and a new
+reason to refuse must not get another one.
+
+Owners can do the same with everything that is not hidden from them (`claim_trashed_object`).
+Contacts have no unique UID in the database, `claim_trashed_contact` checks it for sharees.
 
 ## Sync
 

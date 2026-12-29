@@ -388,6 +388,100 @@ async fn test_devices_go_on_writing() {
     ok(&app, "GET", uri, BEN, "").await;
 }
 
+/// What one deleted the other adds again after one of them was moved, with the earlier and the new
+/// id, under the same name and a new one. Private items stay out of reach
+#[rstest]
+#[tokio::test]
+async fn test_adding_again_what_was_deleted_before_the_move(
+    #[values(true, false)] anna_deletes: bool,
+    #[values(ANNA, ANNA_NEW)] anna: Auth<'static>,
+    #[values("same", "new")] name: &str,
+) {
+    let (context, app) = setup().await;
+    let ben_new: Auth = ("298374928375", "benpass");
+    let paths = |anna: &str, ben: &str| {
+        [
+            [
+                format!("/caldav/principal/{anna}/cal"),
+                format!("/caldav/principal/{ben}/cal_shared_by_{HOME}"),
+            ],
+            [
+                format!("/caldav/principal/{anna}/ben%20cal_shared_by_ben"),
+                format!("/caldav/principal/{ben}/ben%20cal"),
+            ],
+            [
+                format!("/carddav/principal/{anna}/book"),
+                format!("/carddav/principal/{ben}/book_shared_by_{HOME}"),
+            ],
+        ]
+    };
+    let item = |path: &str, uid: &str| {
+        if path.starts_with("/carddav") {
+            vcard(uid, "Again")
+        } else {
+            event(uid, "Again")
+        }
+    };
+    let file = |path: &str, name: &str| {
+        let extension = if path.starts_with("/carddav") {
+            "vcf"
+        } else {
+            "ics"
+        };
+        format!("{path}/{name}.{extension}")
+    };
+    let private = event("ben-private", "Doctor").replace("SUMMARY", "CLASS:PRIVATE\r\nSUMMARY");
+    for [anna_path, ben_path] in paths(HOME, "ben") {
+        let body = item(&anna_path, "same");
+        ok(&app, "PUT", &file(&anna_path, "same"), ANNA, &body).await;
+        let (path, auth) = if anna_deletes {
+            (anna_path, ANNA)
+        } else {
+            (ben_path, BEN)
+        };
+        ok(&app, "DELETE", &file(&path, "same"), auth, "").await;
+    }
+    for (path, auth, uid) in [
+        (&paths(HOME, "ben")[0][0], ANNA, "private"),
+        (&paths(HOME, "ben")[1][1], BEN, "ben-private"),
+    ] {
+        let uri = format!("{path}/{uid}.ics");
+        let body = private.replace("ben-private", uid);
+        ok(&app, "PUT", &uri, auth, &body).await;
+        ok(&app, "DELETE", &uri, auth, "").await;
+    }
+
+    let moves = [(ANNA.0, ID), (BEN.0, ben_new.0)].map(|(from, to)| PrincipalMove {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    });
+    move_principals(&context.db, &moves, false).await.unwrap();
+    let home = if anna == ANNA { HOME } else { ID };
+    let paths = paths(home, ben_new.0);
+    for [anna_path, ben_path] in &paths {
+        // Who did not delete it adds it again, and both see it
+        let ((path, auth), (other, other_auth)) = if anna_deletes {
+            ((ben_path, ben_new), (anna_path, anna))
+        } else {
+            ((anna_path, anna), (ben_path, ben_new))
+        };
+        let body = item(path, "same");
+        ok(&app, "PUT", &file(path, name), auth, &body).await;
+        let answer = ok(&app, "GET", &file(other, name), other_auth, "").await;
+        assert!(answer.body.contains("Again"), "{}", answer.body);
+    }
+    for (path, auth, uid) in [
+        (&paths[0][1], ben_new, "private"),
+        (&paths[1][0], anna, "ben-private"),
+    ] {
+        for name in [uid, "other"] {
+            let uri = format!("{path}/{name}.ics");
+            let answer = call(&app, "PUT", &uri, auth, &event(uid, "Mine")).await;
+            assert_eq!(answer.status, StatusCode::CONFLICT, "{answer:?}");
+        }
+    }
+}
+
 /// Somebody else who has the old id as a username now has only their own account
 #[rstest]
 #[tokio::test]

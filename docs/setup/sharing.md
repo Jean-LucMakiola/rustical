@@ -120,15 +120,23 @@ Limits:
 
 ## Deleting and undoing
 
-What someone deletes through a share goes to the owner's trash bin. Who deleted it last can undo
-that in the app, if the app has an undo. Nobody else who shares the calendar can, and what the owner
-deletes, only the owner can bring back.
+What someone deletes through a share goes to the owner's trash bin. Everyone who can change items
+in the calendar or address book can add it again, no matter who deleted it and whether that person
+still has access: with the undo of an app that has one, or because the app of somebody else uploads
+its copy. All get their reminders back.
+
+That needs access since before the item was deleted, and an item they could see completely. What
+others marked private stays out of reach.
+
+If several people add the same item again at the same time, it is there once. The apps of the others
+get an error or replace the first version, as with any item that is changed twice.
 
 The web frontend restores whole calendars and address books, but not single items. Once the undo is
 gone, only the administrator can get an item back, from the database or a backup.
 
-While a deleted or hidden item exists, an item with the same UID cannot be added through the share
-(`409`). Clients create unique UIDs, so this only happens with imports and copies.
+An item cannot be added (`409`) while there is another one with the same UID: one with another file
+name, one that is hidden, or one that was deleted before the person had access. The answer does not
+say which. Clients create unique UIDs, so this only happens with imports and copies.
 
 ## When a share ends
 
@@ -212,6 +220,8 @@ do not change.
 
 - Sync tells clients the file names of items that are hidden from them or deleted, never their
   content. Someone who shares a calendar can therefore notice that something changed.
+- Someone who knows the file name or UID of a hidden item can find out that it exists by adding
+  another with the same one, as that is refused.
 - The owner's changes are not checked and written in one step. If the owner saves the same item on
   two devices at the same moment, the later one can win without a conflict.
 - Clients decide what they do with a refused change. Most show the server's version again, some
