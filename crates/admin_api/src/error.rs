@@ -85,8 +85,11 @@ impl From<Error> for ApiError {
             Error::InvalidPrincipalId => ErrorCode::InvalidRequest,
             Error::PrincipalOwnsCollections => ErrorCode::AccountOwnsCollections,
             Error::ShareRejected(rejection) => match rejection {
-                ShareRejection::UnknownSharee => ErrorCode::ShareeNotFound,
-                // Only for e-mail addresses, which are not used here
+                // The store also speaks of e-mail addresses, which are not used here
+                ShareRejection::UnknownSharee => {
+                    let message = "There is no account with this id to share with";
+                    return Self::new(ErrorCode::ShareeNotFound, message);
+                }
                 ShareRejection::AmbiguousSharee => return Self::internal(&error),
                 ShareRejection::Owner
                 | ShareRejection::OwnerMember
