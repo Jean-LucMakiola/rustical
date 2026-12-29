@@ -89,7 +89,11 @@ pub async fn get_data_stores(
                 *skip_broken,
             ));
             let share_store = Arc::new(SqliteShareStore::new(db.clone(), send.clone()));
-            let cal_store = Arc::new(SqliteCalendarStore::new(db.clone(), send, *skip_broken));
+            let cal_store = Arc::new(SqliteCalendarStore::new(
+                db.clone(),
+                send.clone(),
+                *skip_broken,
+            ));
             if *run_repairs {
                 info!("Running repair tasks");
                 addressbook_store.repair_orphans().await?;
@@ -99,7 +103,7 @@ pub async fn get_data_stores(
             let dav_push_store = Arc::new(SqliteDavPushStore::new(db.clone()));
             // Run key generation in advance to populate local cache
             dav_push_store.initialise().await?;
-            let principal_store = Arc::new(SqlitePrincipalStore::new(db));
+            let principal_store = Arc::new(SqlitePrincipalStore::new(db).with_sender(send));
 
             // Validate all calendar objects
             for principal in principal_store.get_principals().await? {

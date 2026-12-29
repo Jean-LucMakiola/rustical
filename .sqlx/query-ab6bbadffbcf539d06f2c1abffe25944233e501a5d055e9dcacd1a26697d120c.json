@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM calendars WHERE principal = ? RETURNING push_topic",
+  "describe": {
+    "columns": [
+      {
+        "name": "push_topic",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendars",
+            "name": "push_topic"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab6bbadffbcf539d06f2c1abffe25944233e501a5d055e9dcacd1a26697d120c"
+}

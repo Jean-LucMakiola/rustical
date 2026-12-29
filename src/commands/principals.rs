@@ -64,6 +64,11 @@ pub struct CreateArgs {
 #[derive(Parser, Debug)]
 pub struct RemoveArgs {
     pub id: String,
+    #[arg(
+        long,
+        help = "Also delete all calendars and addressbooks it owns, for everyone they are shared with. Cannot be undone"
+    )]
+    pub delete_collections: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -172,8 +177,17 @@ pub async fn cmd_principals(args: PrincipalsArgs, config: Config) -> anyhow::Res
                 .await?;
             println!("Principal created");
         }
-        PrincipalsCommand::Remove(RemoveArgs { id }) => {
-            principal_store.remove_principal(&id).await?;
+        PrincipalsCommand::Remove(RemoveArgs {
+            id,
+            delete_collections,
+        }) => {
+            if delete_collections {
+                principal_store
+                    .remove_principal_and_collections(&id)
+                    .await?;
+            } else {
+                principal_store.remove_principal(&id).await?;
+            }
             println!("Principal {id} removed");
         }
         PrincipalsCommand::Disable(SetDisabledArgs { id }) => {

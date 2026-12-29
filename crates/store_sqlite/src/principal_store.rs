@@ -7,7 +7,7 @@ use password_hash::{CustomizedPasswordHasher, phc::Salt};
 use pbkdf2::Params;
 use rand::rngs::SysRng;
 use rustical_store::{
-    Error, Secret,
+    CollectionOperation, CollectionOperationInfo, Error, Secret,
     auth::{AppToken, AuthenticationProvider, Principal},
 };
 use sqlx::{SqlitePool, types::Json};
@@ -16,6 +16,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+use tokio::sync::mpsc::Sender;
 use tracing::instrument;
 
 /// The use of one app token is written at most this often, so that a client which syncs
@@ -57,6 +58,7 @@ pub struct SqlitePrincipalStore {
     db: SqlitePool,
     /// When the use of each app token was last written, shared by all clones.
     touched: Arc<Mutex<HashMap<String, Instant>>>,
+    sender: Option<Sender<CollectionOperation>>,
 }
 
 impl SqlitePrincipalStore {
@@ -65,7 +67,104 @@ impl SqlitePrincipalStore {
         Self {
             db,
             touched: Arc::default(),
+            sender: None,
         }
+    }
+
+    /// Sends push notifications for the collections that are removed with a principal
+    #[must_use]
+    pub fn with_sender(mut self, sender: Sender<CollectionOperation>) -> Self {
+        self.sender = Some(sender);
+        self
+    }
+
+    async fn remove_principal_impl(&self, id: &str, delete_collections: bool) -> Result<(), Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+        let mut push_topics = vec![];
+        if delete_collections {
+            // Everything in them is deleted by the foreign keys, shares and objects of others too
+            push_topics = sqlx::query_scalar!(
+                r#"DELETE FROM calendars WHERE principal = ? RETURNING push_topic"#,
+                id
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+            push_topics.extend(
+                sqlx::query_scalar!(
+                    r#"DELETE FROM addressbooks WHERE principal = ? RETURNING push_topic"#,
+                    id
+                )
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(crate::Error::from)?,
+            );
+        } else {
+            let owns_collections = sqlx::query_scalar!(
+                r#"SELECT (
+                    EXISTS(SELECT 1 FROM calendars WHERE principal = ?1)
+                    OR EXISTS(SELECT 1 FROM addressbooks WHERE principal = ?1)
+                ) AS "owns!: bool""#,
+                id
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+            if owns_collections {
+                return Err(Error::PrincipalOwnsCollections);
+            }
+        }
+        // Nobody else can see the private objects it created in shared calendars. The others stay
+        for object in SqliteShareStore::authored_objects(&mut tx, id, None).await? {
+            if object.public {
+                continue;
+            }
+            sqlx::query!(
+                r#"DELETE FROM calendarobjects WHERE (principal, cal_id, id) = (?, ?, ?)"#,
+                object.owner,
+                object.cal_id,
+                object.object_id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+            SqliteCalendarStore::log_object_operation(
+                &mut tx,
+                &object.owner,
+                &object.cal_id,
+                &object.object_id,
+                ChangeOperation::Delete,
+            )
+            .await?;
+        }
+        sqlx::query!(
+            r#"DELETE FROM calendar_object_authors WHERE author = ?"#,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::Error::from)?;
+        let result = sqlx::query!(r#"DELETE FROM principals WHERE id = ?"#, id)
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::Error::from)?;
+        if result.rows_affected() == 0 {
+            return Err(Error::NotFound);
+        }
+        tx.commit().await.map_err(crate::Error::from)?;
+
+        if let Some(sender) = &self.sender {
+            for topic in push_topics {
+                // As in the other stores: a full or closed queue drops the notification
+                let data = CollectionOperationInfo::Delete;
+                let _ = sender.try_send(CollectionOperation { topic, data });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -124,47 +223,12 @@ impl AuthenticationProvider for SqlitePrincipalStore {
 
     #[instrument]
     async fn remove_principal(&self, id: &str) -> Result<(), Error> {
-        let mut tx = self
-            .db
-            .begin_with(BEGIN_IMMEDIATE)
-            .await
-            .map_err(crate::Error::from)?;
-        // Nobody else can see the private objects it created in shared calendars. The others stay
-        for object in SqliteShareStore::authored_objects(&mut tx, id, None).await? {
-            if object.public {
-                continue;
-            }
-            sqlx::query!(
-                r#"DELETE FROM calendarobjects WHERE (principal, cal_id, id) = (?, ?, ?)"#,
-                object.owner,
-                object.cal_id,
-                object.object_id
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::Error::from)?;
-            SqliteCalendarStore::log_object_operation(
-                &mut tx,
-                &object.owner,
-                &object.cal_id,
-                &object.object_id,
-                ChangeOperation::Delete,
-            )
-            .await?;
-        }
-        sqlx::query!(
-            r#"DELETE FROM calendar_object_authors WHERE author = ?"#,
-            id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::Error::from)?;
-        sqlx::query!(r#"DELETE FROM principals WHERE id = ?"#, id)
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::Error::from)?;
-        tx.commit().await.map_err(crate::Error::from)?;
-        Ok(())
+        self.remove_principal_impl(id, false).await
+    }
+
+    #[instrument]
+    async fn remove_principal_and_collections(&self, id: &str) -> Result<(), Error> {
+        self.remove_principal_impl(id, true).await
     }
 
     #[instrument]

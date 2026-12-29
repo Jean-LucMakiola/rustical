@@ -193,7 +193,8 @@ the share.
 ### Removing a user
 
 `rustical principals remove <user>` is refused while the user still owns calendars or address
-books. Delete those first, also from the trash bin.
+books, also in the trash bin. `--delete-collections` deletes them too, at once and for everyone they
+are shared with, with everything others added to them. There is no way back.
 
 It then removes the user's shares, reminders and private items in the calendars of others. What
 the user added and did not mark private stays with the owners.

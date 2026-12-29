@@ -5,7 +5,8 @@ use rustical_ical::{AddressObject, CalendarObject, CalendarObjectType};
 use rustical_store::auth::{AuthenticationProvider, Principal, PrincipalType};
 use rustical_store::{
     Access, Addressbook, AddressbookReadStore, AddressbookWriteStore, Calendar, CalendarMetadata,
-    CalendarReadStore, CalendarWriteStore, Error, ShareRejection, ShareStore, ShareViewUpdate,
+    CalendarReadStore, CalendarWriteStore, CollectionOperationInfo, Error, Preconditions,
+    ShareRejection, ShareStore, ShareViewUpdate,
 };
 
 async fn principal(context: &TestStoreContext, id: &str, principal_type: PrincipalType) {
@@ -1126,4 +1127,138 @@ async fn test_calendar_visibility_migration_keeps_shares() {
         shares.get_visibility("user", "cal").await.unwrap(),
         Policy::new(0, 0).unwrap()
     );
+}
+
+/// Removing a principal with its collections: everything it owns goes, for the sharees too, and
+/// nothing of anybody else, except what only it could see
+#[rstest]
+#[tokio::test]
+async fn test_remove_principal_and_collections() {
+    let context = setup().await;
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(10);
+    let principals = context.principal_store.clone().with_sender(sender);
+    let shares = &context.share_store;
+    let count = async |query: &'static str| {
+        sqlx::query_scalar::<_, i64>(query)
+            .fetch_one(&context.db)
+            .await
+            .unwrap()
+    };
+    let object = |uid: &str, class: &str| {
+        CalendarObject::from_ics(format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+             DTSTAMP:20260101T000000Z\r\nDTSTART:20260105T100000Z\r\nCLASS:{class}\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n"
+        ))
+        .unwrap()
+    };
+    // bob shares with user and uses the calendar of user, erin has nothing to do with him
+    for (principal, id) in [("bob", "own"), ("bob", "trashed"), ("erin", "cal")] {
+        let calendar = calendar(principal, id);
+        context.cal_store.insert_calendar(calendar).await.unwrap();
+    }
+    let book = addressbook("bob", "own-book");
+    context.addr_store.insert_addressbook(book).await.unwrap();
+    context
+        .cal_store
+        .delete_calendar("bob", "trashed", true)
+        .await
+        .unwrap();
+    shares
+        .share_calendar("bob", "own", "user", Access::Write, None)
+        .await
+        .unwrap();
+    shares
+        .share_calendar("user", "cal", "bob", Access::Write, None)
+        .await
+        .unwrap();
+    for (owner, cal_id, sharee) in [("bob", "own", "user"), ("user", "cal", "bob")] {
+        for class in ["PUBLIC", "PRIVATE"] {
+            shares
+                .put_copy_object(
+                    owner,
+                    cal_id,
+                    sharee,
+                    class,
+                    object(class, class),
+                    Preconditions::default(),
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    assert!(matches!(
+        principals.remove_principal("bob").await,
+        Err(Error::PrincipalOwnsCollections)
+    ));
+    // Half of it done, then an error: nothing is gone
+    sqlx::query(
+        "CREATE TRIGGER fail BEFORE DELETE ON principals BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .execute(&context.db)
+    .await
+    .unwrap();
+    assert!(
+        principals
+            .remove_principal_and_collections("bob")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM calendars WHERE principal = 'bob'").await,
+        2
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM calendarobjects").await, 4);
+    assert_eq!(count("SELECT COUNT(*) FROM calendar_shares").await, 2);
+    assert!(receiver.try_recv().is_err(), "nothing to notify about");
+    sqlx::query("DROP TRIGGER fail")
+        .execute(&context.db)
+        .await
+        .unwrap();
+
+    principals
+        .remove_principal_and_collections("bob")
+        .await
+        .unwrap();
+    for table in [
+        "calendars",
+        "addressbooks",
+        "birthday_calendars",
+        "calendarobjects",
+        "calendarobjectchangelog",
+        "app_tokens",
+    ] {
+        let query = format!("SELECT COUNT(*) FROM {table} WHERE principal = 'bob'");
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_one(&context.db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{table}");
+    }
+    assert_eq!(count("SELECT COUNT(*) FROM calendar_shares").await, 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM calendar_object_authors").await,
+        0
+    );
+    // What bob added to the calendar of user stays, except what only he could see
+    let left: Vec<String> = sqlx::query_scalar("SELECT id FROM calendarobjects")
+        .fetch_all(&context.db)
+        .await
+        .unwrap();
+    assert_eq!(left, ["PUBLIC"]);
+    assert_eq!(count("SELECT COUNT(*) FROM calendars").await, 2);
+    let mut notified = 0;
+    while let Ok(operation) = receiver.try_recv() {
+        assert!(matches!(operation.data, CollectionOperationInfo::Delete));
+        notified += 1;
+    }
+    assert_eq!(notified, 3);
+
+    for result in [
+        principals.remove_principal("bob").await,
+        principals.remove_principal_and_collections("bob").await,
+    ] {
+        assert!(matches!(result, Err(Error::NotFound)));
+    }
 }

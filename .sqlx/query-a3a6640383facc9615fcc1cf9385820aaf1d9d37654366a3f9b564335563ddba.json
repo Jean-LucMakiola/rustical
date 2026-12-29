@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (\n                    EXISTS(SELECT 1 FROM calendars WHERE principal = ?1)\n                    OR EXISTS(SELECT 1 FROM addressbooks WHERE principal = ?1)\n                ) AS \"owns!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "owns!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a3a6640383facc9615fcc1cf9385820aaf1d9d37654366a3f9b564335563ddba"
+}

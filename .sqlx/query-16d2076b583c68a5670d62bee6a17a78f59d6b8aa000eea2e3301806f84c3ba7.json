@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM addressbooks WHERE principal = ? RETURNING push_topic",
+  "describe": {
+    "columns": [
+      {
+        "name": "push_topic",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "addressbooks",
+            "name": "push_topic"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "16d2076b583c68a5670d62bee6a17a78f59d6b8aa000eea2e3301806f84c3ba7"
+}

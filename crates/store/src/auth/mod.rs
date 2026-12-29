@@ -21,7 +21,14 @@ pub trait AuthenticationProvider: Send + Sync + 'static {
     /// If the principal does not exist `Ok(None)` is returned.
     async fn get_principal(&self, id: &str) -> Result<Option<Principal>, Error>;
 
+    /// Removes a principal that owns no collections, also none in the trash bin
+    /// ([`Error::PrincipalOwnsCollections`]). Returns [`Error::NotFound`] for no such principal.
     async fn remove_principal(&self, id: &str) -> Result<(), Error>;
+
+    /// Removes a principal and everything it owns: all of it or, after an error, nothing.
+    /// There is no trash bin for this. The collections also disappear for everyone they are
+    /// shared with.
+    async fn remove_principal_and_collections(&self, id: &str) -> Result<(), Error>;
 
     /// Inserts a principal and upserts it if `overwrite=true`.
     /// Ignores `Principal.membership` field which is instead managed
