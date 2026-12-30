@@ -19,6 +19,7 @@ calendars, or what somebody enters to sign in or to share. This holds for every 
   strings that people type.
 - What the parser says about a broken object can quote it. Log `rustical_ical::without_content(&err)`.
 - A panic is logged with its place in the code. Its message is only logged if it is fixed text.
+  If `RUST_LOG` leaves it out, it goes to stderr.
 - Addresses are logged without the query (`?…`).
 
 `test_nothing_of_people_in_the_log` goes through the usual errors and looks for such texts.

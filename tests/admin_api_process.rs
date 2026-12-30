@@ -326,6 +326,37 @@ async fn test_nothing_of_people_in_the_log() {
     }
 }
 
+/// Also if `RUST_LOG` only asks for something else
+#[tokio::test]
+async fn test_panics_are_never_silent() {
+    let setup = Setup::new();
+    let mut command = setup.admin(&setup.unix("admin"));
+    let log = std::fs::File::create(setup.path("log")).unwrap();
+    command
+        .env("RUST_LOG", "rustical_carddav=debug")
+        .stderr(log);
+    let _server = setup.start(command).await;
+    let admin = socket(&setup.path("admin"));
+    setup.call(&admin, Method::PUT, ACCOUNT, "{}").await;
+    let url = format!("{ACCOUNT}/app-tokens");
+    let token = setup.call(&admin, Method::POST, &url, r#"{"name": "x"}"#);
+    let token = token.await.text().await.unwrap();
+    let (_, secret) = token.split_once(r#""secret":""#).unwrap();
+    let answer = socket(&setup.path("public"))
+        .request(
+            Method::from_bytes(b"IMPORT").unwrap(),
+            "http://localhost/caldav/principal/ann/cal",
+        )
+        .basic_auth("ann", secret.split('"').next())
+        .body("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nX-WR-TIMEZONE:x\r\nEND:VCALENDAR\r\n")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let log = std::fs::read_to_string(setup.path("log")).unwrap();
+    assert!(log.contains("Panic: Invalid calendar timezone id"), "{log}");
+}
+
 /// What usually goes wrong for two people. Every text of them has the word canary. Returns the
 /// app token of the first
 async fn people_and_their_errors(setup: &Setup) -> String {

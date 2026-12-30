@@ -51,10 +51,17 @@ fn log_panic(info: &PanicHookInfo) {
         .downcast_ref::<&'static str>()
         .unwrap_or(&"(message not logged, it may hold content)");
     let backtrace = Backtrace::capture();
-    if backtrace.status() == BacktraceStatus::Captured {
-        tracing::error!(location, "Panic: {message}\n{backtrace}");
+    let backtrace = if backtrace.status() == BacktraceStatus::Captured {
+        format!("\n{backtrace}")
     } else {
-        tracing::error!(location, "Panic: {message}");
+        String::new()
+    };
+    if tracing::enabled!(tracing::Level::ERROR) {
+        tracing::error!(location, "Panic: {message}{backtrace}");
+    } else {
+        // `RUST_LOG` is about something else, but a crash must not go unnoticed
+        let location = location.unwrap_or_default();
+        eprintln!("Panic: {message} location={location:?}{backtrace}");
     }
 }
 
