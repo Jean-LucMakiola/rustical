@@ -1583,7 +1583,11 @@ mod frontend {
     async fn test_owner_manages_shares() {
         let (context, app) = setup().await;
         let page = ok(&app, "GET", SHARES, USER, "").await;
-        assert!(page.body.contains("bob display (bob)"), "{}", page.body);
+        assert!(
+            page.body.contains("<bdi>bob display</bdi> (bob)"),
+            "{}",
+            page.body
+        );
         assert!(page.body.contains("group.team"));
         assert!(page.body.contains("manages its members itself"));
         // user is no member of group.team: no member list
@@ -1953,7 +1957,8 @@ mod frontend {
                     .await
                     .unwrap();
             }
-            let name = |id: &str| format!("&#60;{id}&#62; {round}");
+            let name = |id: &str| format!("<bdi>&#60;{id}&#62; {round}</bdi>");
+            let person = |id: &str| format!("{} ({id})", name(id));
             let shows = |page: &Answer, texts: &[String]| {
                 for text in texts {
                     assert!(page.body.contains(text), "no {text}: {}", page.body);
@@ -1964,13 +1969,13 @@ mod frontend {
             let page = ok(&app, "GET", "/frontend/user/user/calendar/cal", USER, "").await;
             shows(&page, &[format!("{}/", name("user"))]);
             let page = ok(&app, "GET", SHARES, USER, "").await;
-            let members = format!("Members now: {}, {}", name("erin"), name("user"));
+            let members = format!("Members now: {}, {}", person("erin"), person("user"));
             shows(
                 &page,
                 &[
                     format!("Sharing {}/", name("user")),
-                    format!("{} (bob)", name("bob")),
-                    format!("{} (group.team)", name("group.team")),
+                    person("bob"),
+                    person("group.team"),
                     members.clone(),
                 ],
             );
@@ -1986,7 +1991,7 @@ mod frontend {
             shows(&preview, &[format!("Share {}/", name("user")), members]);
 
             // The others: the page and what apps get
-            let shared_by = format!(r#"Shared by <span title="user">{}</span>"#, name("user"));
+            let shared_by = format!("Shared by {},", person("user"));
             let page = ok(&app, "GET", "/frontend/user/bob/sharing", BOB, "").await;
             assert_eq!(page.body.matches(&shared_by).count(), 2, "{}", page.body);
             let page = ok(&app, "GET", "/frontend/user/erin/sharing", ERIN, "").await;
@@ -2011,14 +2016,65 @@ mod frontend {
         }
     }
 
+    /// People choose their names: one that is taken, or that rewrites what stands next to it, must
+    /// not hide who it is
+    #[rstest]
+    #[tokio::test]
+    async fn test_nobody_passes_as_somebody_else() {
+        let (context, app) = setup().await;
+        context
+            .principal_store
+            .add_membership("user", "group.team")
+            .await
+            .unwrap();
+        for (name, shown) in [
+            ("other display", "other display"),
+            ("other", "other"),
+            ("Other (other)", "Other (other)"),
+            (
+                "\u{2069}\u{202e}\u{202a}Ann\u{2066} \u{5d0}\u{5d1}",
+                "Ann \u{5d0}\u{5d1}",
+            ),
+            ("\u{202e}", ""),
+        ] {
+            let update = PrincipalUpdate {
+                displayname: Some(name.to_owned()),
+                ..Default::default()
+            };
+            for id in ["user", "bob"] {
+                context
+                    .principal_store
+                    .update_principal(id, update.clone())
+                    .await
+                    .unwrap();
+            }
+            let owner = format!("<bdi>{shown}</bdi> (user)");
+            for (uri, auth, text) in [
+                (
+                    "/frontend/user/bob/sharing",
+                    BOB,
+                    format!("Shared by {owner}, read only"),
+                ),
+                (SHARES, USER, format!("<bdi>{shown}</bdi> (bob)")),
+                (
+                    SHARES,
+                    USER,
+                    format!("Members now: <bdi>erin display</bdi> (erin), {owner}</p>"),
+                ),
+            ] {
+                let page = ok(&app, "GET", uri, auth, "").await;
+                assert!(page.body.contains(&text), "no {text}: {}", page.body);
+            }
+        }
+    }
+
     #[rstest]
     #[tokio::test]
     async fn test_shared_with_me() {
         let (context, app) = setup().await;
         let page = ok(&app, "GET", "/frontend/user/bob/sharing", BOB, "").await;
         assert!(
-            page.body
-                .contains("Shared by <span title=\"user\">user</span>"),
+            page.body.contains("Shared by <bdi>user</bdi>, read only"),
             "{}",
             page.body
         );
@@ -2083,7 +2139,11 @@ mod frontend {
         .await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
         let page = ok(&app, "GET", "/frontend/user/erin/sharing", ERIN, "").await;
-        assert!(page.body.contains("group.team display/"), "{}", page.body);
+        assert!(
+            page.body.contains("<bdi>group.team display</bdi>/"),
+            "{}",
+            page.body
+        );
         let answer = call(
             &app,
             "POST",

@@ -130,7 +130,21 @@ pub async fn name_of<AP: AuthenticationProvider>(
     id: &str,
 ) -> Result<String, Error> {
     let principal = auth_provider.get_principal(id).await?;
-    Ok(principal.map_or_else(|| id.to_owned(), |principal| principal.name().to_owned()))
+    Ok(principal.map_or_else(|| id.to_owned(), |principal| shown_name(&principal)))
+}
+
+/// Without the characters that change the direction of text: they would also reorder what stands
+/// next to the name, such as the id and the access. `<bdi>` alone does not stop them, a name can
+/// end it.
+fn shown_name(principal: &Principal) -> String {
+    let directs = |char| matches!(char, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    principal.name().replace(directs, "")
+}
+
+/// A member of a group
+pub struct Member {
+    pub id: String,
+    pub name: String,
 }
 
 /// A sharee as the pages show it
@@ -138,8 +152,8 @@ pub struct ShareeInfo {
     pub id: String,
     pub displayname: String,
     pub is_group: bool,
-    /// The names of the current members, only for a viewer who is a member of the group
-    pub members: Option<Vec<String>>,
+    /// The current members, only for a viewer who is a member of the group
+    pub members: Option<Vec<Member>>,
 }
 
 async fn sharee_info<AP: AuthenticationProvider>(
@@ -154,16 +168,17 @@ async fn sharee_info<AP: AuthenticationProvider>(
     let is_group = matches!(principal.principal_type, PrincipalType::Group);
     // Member lists are only for members (anyone could otherwise read them by typing a name)
     let members = if is_group && viewer.is_principal(id) {
-        let mut names = vec![];
-        for member in auth_provider.list_members(id).await? {
-            names.push(name_of(auth_provider, &member).await?);
+        let mut members = vec![];
+        for id in auth_provider.list_members(id).await? {
+            let name = name_of(auth_provider, &id).await?;
+            members.push(Member { id, name });
         }
-        Some(names)
+        Some(members)
     } else {
         None
     };
     Ok(ShareeInfo {
-        displayname: principal.name().to_owned(),
+        displayname: shown_name(&principal),
         id: principal.id,
         is_group,
         members,
@@ -237,8 +252,8 @@ pub struct ShareConfirmPage {
     /// What the user typed, shared with whom it belongs to when the share is added
     pub input: String,
     pub access: Access,
-    /// The names of the current members, only if the input is the id of a group the user is a member of
-    pub members: Option<Vec<String>>,
+    /// The current members, only if the input is the id of a group the user is a member of
+    pub members: Option<Vec<Member>>,
 }
 
 impl DefaultLayoutData for ShareConfirmPage {

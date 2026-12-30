@@ -1,0 +1,4 @@
+{#- People choose their names themselves, so the id says who it really is -#}
+{%- macro person(name, id) -%}
+<bdi>{{ name }}</bdi>{% if name != id %} ({{ id }}){% endif %}
+{%- endmacro -%}

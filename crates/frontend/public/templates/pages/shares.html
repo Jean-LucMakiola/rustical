@@ -1,7 +1,8 @@
 {% extends "layouts/default.html" %}
+{% import "components/person.html" as people %}
 
 {% block content %}
-<h1>Sharing {{ owner_name }}/{{ displayname }}</h1>
+<h1>Sharing <bdi>{{ owner_name }}</bdi>/{{ displayname }}</h1>
 <p><a href="/frontend/user/{{ owner }}/{{ kind.as_str() }}/{{ id }}">Back to the {{ kind.as_str() }}</a></p>
 
 {% if let Some(error) = error %}
@@ -24,11 +25,11 @@
         <label><input type="checkbox" name="sharee" value="{{ share.sharee.id }}" form="remove-shares" aria-label="Select {{ share.sharee.displayname }}"></label>
       </td>
       <td>
-        {{ share.sharee.displayname }} ({{ share.sharee.id }})
+        {% call people::person(share.sharee.displayname, share.sharee.id) %}{% endcall %}
         {% if share.sharee.is_group %}
         <p class="description">A group: the group manages its members itself, and members can add others.</p>
         {% if let Some(members) = share.sharee.members %}
-        <p class="description">Members now: {% for member in members %}{{ member }}{% if !loop.last %}, {% endif %}{% endfor %}</p>
+        <p class="description">Members now: {% for member in members %}{% call people::person(member.name, member.id) %}{% endcall %}{% if !loop.last %}, {% endif %}{% endfor %}</p>
         {% endif %}
         {% endif %}
       </td>

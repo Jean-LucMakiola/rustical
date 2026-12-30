@@ -39,8 +39,8 @@ only have through a share.
 ### Names
 
 The pages about sharing show users and groups with their display name, or with their id if they have
-none. The list of those a collection is shared with has both, because two users can have the same
-name. Apps get the owner of a shared collection as an address (`DAV:owner`) and can read the display
+none. Wherever it matters who somebody is, the id stands next to the name: several users can have the
+same name, and at many identity providers everyone chooses their own. Apps get the owner of a shared collection as an address (`DAV:owner`) and can read the display
 name there. Whether they show it depends on the app.
 
 A new name is not pushed to devices, and it does not count as a change of the collection. A page has it

@@ -1,3 +1,4 @@
+{% import "components/person.html" as people %}
 <h2>Shared with {{ user.name() }}</h2>
 {% if let Some(error) = error %}
 <p class="error" role="alert">{{ error }}</p>
@@ -7,11 +8,11 @@
   <li class="collection-list-item" style="--color: {{ share.css_color() }}">
     <div class="inner">
       <span class="title">
-        {%- if share.home != user.id -%}{{ share.home_name }}/{%- endif -%}{{ share.displayname }}
+        {%- if share.home != user.id -%}<bdi>{{ share.home_name }}</bdi>/{%- endif -%}{{ share.displayname }}
         <span class="chip">{{ share.kind.as_str() }}</span>
       </span>
       <span class="description">
-        Shared by <span title="{{ share.owner }}">{{ share.owner_name }}</span>, {% if share.access == Access::Write %}read and write{% else %}read only{% endif %}
+        Shared by {% call people::person(share.owner_name, share.owner) %}{% endcall %}, {% if share.access == Access::Write %}read and write{% else %}read only{% endif %}
       </span>
       <div class="actions">
         <form action="/frontend/user/{{ user.id }}/sharing/view" method="POST">

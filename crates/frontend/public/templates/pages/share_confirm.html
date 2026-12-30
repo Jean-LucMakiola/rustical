@@ -1,14 +1,15 @@
 {% extends "layouts/default.html" %}
+{% import "components/person.html" as people %}
 
 {% block content %}
-<h1>Share {{ owner_name }}/{{ displayname }}?</h1>
+<h1>Share <bdi>{{ owner_name }}</bdi>/{{ displayname }}?</h1>
 <p>
   With <strong>{{ input }}</strong>,
   {% if access == Access::Write %}read and write{% else %}read only{% endif %}.
 </p>
 <p>If this is a group: the group manages its members itself, and members can add others. Everyone who is or becomes a member gets this access.</p>
 {% if let Some(members) = members %}
-<p>Members now: {% for member in members %}{{ member }}{% if !loop.last %}, {% endif %}{% endfor %}</p>
+<p>Members now: {% for member in members %}{% call people::person(member.name, member.id) %}{% endcall %}{% if !loop.last %}, {% endif %}{% endfor %}</p>
 {% endif %}
 <form action="/frontend/user/{{ owner }}/{{ kind.as_str() }}/{{ id }}/shares/add" method="POST">
   <input type="hidden" name="sharee" value="{{ input }}">
