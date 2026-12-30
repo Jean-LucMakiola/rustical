@@ -175,16 +175,17 @@ pub async fn set_principal_email(
         Some(email) => {
             let email = email.to_lowercase();
             // The newest claim wins: the identity provider is the authority on addresses
-            let moved = sqlx::query!(
-                r#"DELETE FROM principal_emails WHERE email = ? AND principal != ?"#,
+            let previous = sqlx::query_scalar!(
+                r#"DELETE FROM principal_emails WHERE email = ? AND principal != ?
+                    RETURNING principal"#,
                 email,
                 principal
             )
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(crate::Error::from)?;
-            if moved.rows_affected() > 0 {
-                warn!("E-mail address {email} moved to principal {principal}");
+            if let Some(previous) = previous {
+                warn!("An e-mail address moved from principal {previous} to {principal}");
             }
             sqlx::query!(
                 r#"INSERT INTO principal_emails (principal, email) VALUES (?, ?)
@@ -507,7 +508,8 @@ impl SqliteShareStore {
 
 #[async_trait]
 impl ShareStore for SqliteShareStore {
-    #[instrument]
+    // Without `sharee`: what somebody typed, maybe an e-mail address
+    #[instrument(skip(sharee))]
     async fn share_calendar(
         &self,
         owner: &str,
@@ -725,7 +727,7 @@ impl ShareStore for SqliteShareStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(sharee))]
     async fn share_addressbook(
         &self,
         owner: &str,
@@ -909,7 +911,7 @@ impl ShareStore for SqliteShareStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(email))]
     async fn set_principal_email(&self, principal: &str, email: Option<&str>) -> Result<(), Error> {
         set_principal_email(&self.db, principal, email).await
     }
@@ -925,7 +927,7 @@ impl ShareStore for SqliteShareStore {
         .map_err(crate::Error::from)?)
     }
 
-    #[instrument]
+    #[instrument(skip(email))]
     async fn resolve_email(&self, email: &str) -> Result<Option<String>, Error> {
         let email = email.trim().to_lowercase();
         Ok(sqlx::query_scalar!(

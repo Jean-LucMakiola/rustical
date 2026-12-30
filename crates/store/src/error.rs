@@ -4,7 +4,7 @@ use tracing::error;
 
 use crate::auth::InvalidPrincipalTypeError;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(derive_more::Debug, thiserror::Error)]
 pub enum Error {
     #[error("Not found")]
     NotFound,
@@ -51,7 +51,9 @@ pub enum Error {
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 
-    #[error(transparent)]
+    // Is logged, and what the parser says can hold parts of the object
+    #[error("{}", rustical_ical::without_content(.0))]
+    #[debug("IcalError({})", rustical_ical::without_content(_0))]
     IcalError(#[from] caldata::parser::ParserError),
 }
 

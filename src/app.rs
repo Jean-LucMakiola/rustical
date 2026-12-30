@@ -3,7 +3,7 @@ use axum::Router;
 use axum::body::{Body, HttpBody};
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::Next;
-use axum::response::{Redirect, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, options};
 use axum_extra::TypedHeader;
 use headers::{HeaderMapExt, UserAgent};
@@ -19,6 +19,7 @@ use rustical_store::auth::{AuthenticationProvider, aliases::resolve_aliases};
 use rustical_store::{
     AddressbookStore, CalendarStore, CombinedCalendarStore, PrefixedCalendarStore, ShareStore,
 };
+use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -28,6 +29,11 @@ use tower_sessions::cookie::SameSite;
 use tower_sessions::{Expiry, MemoryStore, SessionManagerLayer};
 use tracing::Span;
 use tracing::field::display;
+
+/// The answer to a request whose handler panicked. The panic hook logs it, see `setup_tracing`
+fn panicked(_: Box<dyn Any + Send>) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, "Service panicked").into_response()
+}
 
 #[allow(
     clippy::too_many_arguments,
@@ -166,7 +172,7 @@ pub fn make_app<
                     tower_sessions::cookie::time::Duration::hours(2),
                 )),
         )
-        .layer(CatchPanicLayer::new())
+        .layer(CatchPanicLayer::custom(panicked))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|request: &Request| {
@@ -176,14 +182,15 @@ pub fn make_app<
                         otel.name = tracing::field::display(format!(
                             "{} {}",
                             request.method(),
-                            request.uri()
+                            // Without the query, which can hold anything
+                            request.uri().path()
                         )),
                         ua = tracing::field::Empty,
                     )
                 })
                 .on_request(|req: &Request, span: &Span| {
                     span.record("method", display(req.method()));
-                    span.record("path", display(req.uri()));
+                    span.record("path", display(req.uri().path()));
                     if let Some(ua) = req.headers().typed_get::<UserAgent>() {
                         span.record("ua", display(ua));
                     }

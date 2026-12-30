@@ -16,7 +16,7 @@ type RSMultistatus<R> = MultistatusElement<
     <<R as ResourceService>::MemberType as Resource>::Prop,
 >;
 
-#[instrument(skip(path, resource_service, puri))]
+#[instrument(skip(path, resource_service, puri, body))]
 pub async fn axum_route_propfind<R: ResourceService>(
     Path(path): Path<R::PathComponents>,
     State(resource_service): State<R>,

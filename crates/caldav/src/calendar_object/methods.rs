@@ -141,7 +141,8 @@ pub async fn put_event<C: CalendarStore>(
         Ok(object) => object,
         Err(err) => {
             // Without the body: it is private
-            warn!("invalid calendar data: {err}");
+            let problem = rustical_ical::without_content(&err);
+            warn!("invalid calendar data: {problem}");
             return Err(Error::PreconditionFailed(Precondition::ValidCalendarData));
         }
     };

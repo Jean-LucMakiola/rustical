@@ -27,7 +27,7 @@ pub fn uid_of(object: &AddressObject) -> &str {
         .unwrap_or_default()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct AddressObjectRow {
     id: String,
     vcf: String,
@@ -172,7 +172,8 @@ impl SqliteAddressbookStore {
                 if let Err(err) = res {
                     warn!(
                         "Invalid address object found at {principal}/{addr_id}/{object_id}.vcf. Error: {err}",
-                        addr_id = addressbook.id
+                        addr_id = addressbook.id,
+                        err = rustical_ical::without_content(&err)
                     );
                     success = false;
                 }

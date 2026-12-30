@@ -22,7 +22,7 @@ use tracing::{debug, error, instrument, warn};
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct CalendarObjectRow {
     id: String,
     ics: String,
@@ -63,7 +63,7 @@ impl TryFrom<CalendarObjectRow> for (String, CalendarObject) {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 struct CalendarRow {
     principal: String,
     id: String,
@@ -223,7 +223,8 @@ impl SqliteCalendarStore {
                 if let Err(err) = res {
                     warn!(
                         "Invalid calendar object found at {principal}/{cal_id}/{object_id}.ics. Error: {err}",
-                        cal_id = calendar.id
+                        cal_id = calendar.id,
+                        err = rustical_ical::without_content(&err)
                     );
                     success = false;
                 }

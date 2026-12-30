@@ -6,6 +6,8 @@ use opentelemetry_semantic_conventions::{
     SCHEMA_URL,
     resource::{SERVICE_NAME, SERVICE_VERSION},
 };
+use std::backtrace::{Backtrace, BacktraceStatus};
+use std::panic::PanicHookInfo;
 use std::time::Duration;
 use tracing::level_filters::LevelFilter;
 use tracing_opentelemetry::OpenTelemetryLayer;
@@ -40,6 +42,22 @@ pub fn init_otel(endpoint: String) -> Tracer {
     tracer_provider.tracer("rustical")
 }
 
+/// Logs where a panic happened, and its message only if it is fixed text. Others can hold parts of
+/// events and contacts: an error that was not expected, or a text that was cut in the wrong place.
+fn log_panic(info: &PanicHookInfo) {
+    let location = info.location().map(ToString::to_string);
+    let message = info
+        .payload()
+        .downcast_ref::<&'static str>()
+        .unwrap_or(&"(message not logged, it may hold content)");
+    let backtrace = Backtrace::capture();
+    if backtrace.status() == BacktraceStatus::Captured {
+        tracing::error!(location, "Panic: {message}\n{backtrace}");
+    } else {
+        tracing::error!(location, "Panic: {message}");
+    }
+}
+
 pub fn setup_tracing(config: &TracingConfig) {
     let fmt_layer = tracing_subscriber::fmt::layer();
     let filter_layer = EnvFilter::builder()
@@ -64,4 +82,5 @@ pub fn setup_tracing(config: &TracingConfig) {
     } else {
         registry.init();
     }
+    std::panic::set_hook(Box::new(log_panic));
 }

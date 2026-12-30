@@ -111,7 +111,7 @@ impl Preconditions<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CalendarShare {
     pub owner: String,
     pub cal_id: String,
@@ -119,6 +119,7 @@ pub struct CalendarShare {
     /// The id of the shared calendar in the sharee's home
     pub name: String,
     pub access: Access,
+    #[debug(skip)]
     pub displayname: Option<String>,
     pub color: Option<String>,
     pub order: Option<i64>,
@@ -126,7 +127,7 @@ pub struct CalendarShare {
     pub created_by: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AddressbookShare {
     pub owner: String,
     pub addressbook_id: String,
@@ -134,6 +135,7 @@ pub struct AddressbookShare {
     /// The id of the shared addressbook in the sharee's home
     pub name: String,
     pub access: Access,
+    #[debug(skip)]
     pub displayname: Option<String>,
     pub color: Option<String>,
     pub created_at: NaiveDateTime,
@@ -142,8 +144,9 @@ pub struct AddressbookShare {
 
 /// A change to the sharee's view of a share. `None` leaves a value unchanged,
 /// `Some(None)` falls back to the owner's value.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(derive_more::Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShareViewUpdate {
+    #[debug(skip)]
     pub displayname: Option<Option<String>>,
     pub color: Option<Option<String>>,
     pub order: Option<Option<i64>>,
@@ -158,12 +161,13 @@ impl ShareViewUpdate {
 
 /// What belongs to one viewer of a calendar and not to its object. The viewer is the owner or
 /// the home the calendar is shared with: the members of a group have this data in common.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq)]
 pub struct PersonalData {
     pub object_id: String,
     /// Who created the object. Private objects of a sharee are visible to nobody else
     pub creator: Creator,
     /// Its own alarms (see `rustical_ical::visibility::alarms_of`)
+    #[debug(skip)]
     pub alarms: Option<String>,
 }
 

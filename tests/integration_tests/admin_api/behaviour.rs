@@ -325,7 +325,7 @@ async fn test_collections() {
     assert_eq!(after.meta.displayname.as_deref(), Some("New"));
     after.meta.displayname.clone_from(&before.meta.displayname);
     after.synctoken = before.synctoken;
-    assert_eq!(format!("{after:?}"), format!("{before:?}"));
+    assert_eq!(after, before);
     assert_eq!(
         context
             .cal_store

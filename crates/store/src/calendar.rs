@@ -4,16 +4,20 @@ use rustical_ical::CalendarObjectType;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+// `Debug` ends up in the log: nothing that people write, and no address that may hold a secret
+
+#[derive(derive_more::Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CalendarMetadata {
     // Attributes that may be outsourced
+    #[debug(skip)]
     pub displayname: Option<String>,
     pub order: i64,
+    #[debug(skip)]
     pub description: Option<String>,
     pub color: Option<String>,
 }
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(derive_more::Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Calendar {
     // Attributes that may be outsourced
     #[serde(flatten)]
@@ -25,6 +29,7 @@ pub struct Calendar {
     pub timezone_id: Option<String>,
     pub deleted_at: Option<NaiveDateTime>,
     pub synctoken: i64,
+    #[debug(skip)]
     pub subscription_url: Option<String>,
     pub push_topic: String,
     pub components: Vec<CalendarObjectType>,

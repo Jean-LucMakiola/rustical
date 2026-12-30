@@ -13,3 +13,6 @@ mod address_object;
 pub use address_object::AddressObject;
 
 pub type Error = ParserError;
+
+mod error;
+pub use error::without_content;

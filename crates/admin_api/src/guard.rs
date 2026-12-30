@@ -24,7 +24,8 @@ pub async fn guard(
         // logged. A panic becomes an error.
         tokio::spawn(next.run(request).instrument(Span::current()))
             .await
-            .unwrap_or_else(|error| ApiError::internal(&error).into_response())
+            // Without the error: it quotes the panic, which may hold content
+            .unwrap_or_else(|_| ApiError::internal(&"the request did not finish").into_response())
     } else {
         warn!("Refused a request to the admin API without the right secret");
         let mut response = ApiError::new(ErrorCode::Unauthorized, "The secret is missing or wrong")

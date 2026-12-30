@@ -7,9 +7,12 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+// `Debug` ends up in the log, with the spans of most requests: no names of people or their devices
+
+#[derive(derive_more::Debug, Clone, Deserialize, Serialize)]
 pub struct AppToken {
     pub id: String,
+    #[debug(skip)]
     pub name: String,
     pub token: Secret<String>,
     pub created_at: Option<DateTime<Utc>>,
@@ -18,10 +21,11 @@ pub struct AppToken {
     pub last_used: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(derive_more::Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Principal {
     pub id: String,
+    #[debug(skip)]
     pub displayname: Option<String>,
     #[serde(default)]
     pub principal_type: PrincipalType,
@@ -35,8 +39,9 @@ pub struct Principal {
 }
 
 /// Changes of a principal, `None` leaves a value as it is
-#[derive(Debug, Clone, Default)]
+#[derive(derive_more::Debug, Clone, Default)]
 pub struct PrincipalUpdate {
+    #[debug(skip)]
     pub displayname: Option<String>,
     pub principal_type: Option<PrincipalType>,
     /// `Some(None)` removes the password

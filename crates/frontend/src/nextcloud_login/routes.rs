@@ -157,7 +157,7 @@ impl DefaultLayoutData for NextcloudLoginSuccessPage {
     }
 }
 
-#[instrument(skip(state))]
+#[instrument(skip(state, form))]
 pub async fn post_nextcloud_flow(
     user: Principal,
     Extension(state): Extension<Arc<NextcloudFlows>>,

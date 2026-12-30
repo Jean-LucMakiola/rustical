@@ -23,7 +23,7 @@ use tracing::instrument;
 /// every few minutes does not cause a database write per request.
 const TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 struct PrincipalRow {
     id: String,
     displayname: Option<String>,
@@ -198,7 +198,8 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(result?)
     }
 
-    #[instrument]
+    // Without what people type to sign in or to share, such as e-mail addresses
+    #[instrument(skip(id))]
     async fn get_principal(&self, id: &str) -> Result<Option<Principal>, Error> {
         let row= sqlx::query_as!(
             PrincipalRow,
@@ -275,7 +276,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(alias))]
     async fn get_principal_of_alias(&self, alias: &str) -> Result<Option<String>, Error> {
         Ok(sqlx::query_scalar!(
             r#"SELECT principal FROM principal_aliases WHERE alias = ?"#,
@@ -340,7 +341,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(principal))]
     async fn get_app_tokens(&self, principal: &str) -> Result<Vec<AppToken>, Error> {
         Ok(sqlx::query_as!(
             AppToken,
@@ -498,7 +499,7 @@ impl AuthenticationProvider for SqlitePrincipalStore {
         Ok(())
     }
 
-    #[instrument]
+    #[instrument(skip(email))]
     async fn set_principal_email(&self, principal: &str, email: Option<&str>) -> Result<(), Error> {
         crate::share_store::set_principal_email(&self.db, principal, email).await
     }

@@ -1,6 +1,6 @@
 use tracing::warn;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(derive_more::Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     SqlxError(sqlx::Error),
@@ -8,7 +8,9 @@ pub enum Error {
     #[error(transparent)]
     StoreError(rustical_store::Error),
 
-    #[error(transparent)]
+    // As in `rustical_store::Error`
+    #[error("{}", rustical_ical::without_content(.0))]
+    #[debug("IcalError({})", rustical_ical::without_content(_0))]
     IcalError(#[from] rustical_ical::Error),
 }
 

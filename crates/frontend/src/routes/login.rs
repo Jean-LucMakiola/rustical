@@ -108,7 +108,10 @@ pub async fn route_post_login<AP: AuthenticationProvider>(
         session.insert("user", user.id).await.unwrap();
         Redirect::to(&redirect_uri).into_response()
     } else {
-        warn!("Failed password login attempt as {username}");
+        // People also type their e-mail address or their password here: only ids that exist
+        let principal = auth_provider.get_principal(&username).await;
+        let account = principal.ok().flatten().map(|principal| principal.id);
+        warn!(account, "Failed password login attempt");
         StatusCode::UNAUTHORIZED.into_response()
     }
 }

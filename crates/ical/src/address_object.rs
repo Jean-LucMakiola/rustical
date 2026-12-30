@@ -18,9 +18,12 @@ use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use std::{collections::BTreeMap, sync::OnceLock};
 
-#[derive(Debug, Clone)]
+// `Debug` ends up in the log
+#[derive(derive_more::Debug, Clone)]
 pub struct AddressObject {
+    #[debug(skip)]
     inner: VcardContact,
+    #[debug(skip)]
     vcf: OnceLock<String>,
 }
 

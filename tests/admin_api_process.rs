@@ -48,7 +48,8 @@ impl Setup {
             .env("RUSTICAL_HTTP__BIND", self.unix("public"))
             .envs(variables.iter().copied())
             .stdin(Stdio::null())
-            .stdout(Stdio::null());
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         command
     }
 
@@ -68,7 +69,7 @@ impl Setup {
     }
 
     async fn start(&self, mut command: Command) -> Server {
-        let child = command.stderr(Stdio::null()).spawn().unwrap();
+        let child = command.spawn().unwrap();
         let mut server = Server(child);
         // Also starts to listen last
         for _ in 0..200 {
@@ -257,6 +258,274 @@ async fn test_no_names_in_the_log() {
         let line = log.lines().find(|line| line.contains(hidden));
         assert!(line.is_none(), "{}", line.unwrap());
     }
+}
+
+/// What people are called, write or type, also if it is wrong. The levels are the default and one
+/// for looking for errors
+#[tokio::test]
+async fn test_nothing_of_people_in_the_log() {
+    for level in [None, Some("trace")] {
+        let setup = Setup::new();
+        let logged = || {
+            let mut command = setup.admin(&setup.unix("admin"));
+            command.env("NO_COLOR", "1");
+            command.envs(level.map(|level| ("RUST_LOG", level)));
+            let mut log = std::fs::File::options();
+            let log = log.create(true).append(true).open(setup.path("log"));
+            let log = log.unwrap();
+            command.stdout(log.try_clone().unwrap()).stderr(log);
+            command
+        };
+        let server = setup.start(logged()).await;
+        let secret = people_and_their_errors(&setup).await;
+        drop(server);
+
+        // Objects that are broken in the database
+        let db = format!("sqlite://{}", setup.path("db").display());
+        let db = sqlx::SqlitePool::connect(&db).await.unwrap();
+        for broken in [
+            "UPDATE calendarobjects SET ics = replace(ics, 'DTSTART:20260101', 'DTSTART:Canary')",
+            "UPDATE addressobjects SET vcf = replace(vcf, 'TEL:', '')",
+        ] {
+            let changed = sqlx::query(broken).execute(&db).await.unwrap();
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        db.close().await;
+        let server = setup.start(logged()).await;
+        let public = socket(&setup.path("public"));
+        for object in [
+            "caldav/principal/1001/cal/a.ics",
+            "carddav/principal/1001/book/a.vcf",
+        ] {
+            let object = public.get(format!("http://localhost/{object}"));
+            let answer = object.basic_auth("1001", Some(&secret)).send().await;
+            assert_eq!(answer.unwrap().status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        drop(server);
+
+        let log = std::fs::read_to_string(setup.path("log")).unwrap();
+        for part in [
+            // Otherwise this would prove nothing
+            "put_event{",
+            "id: \"1001\"",
+            "client error",
+            "invalid calendar data: invalid date or time",
+            "invalid calendar data: invalid recurrence rule",
+            "Failed password login attempt account=\"1001\"",
+            "Invalid calendar object found at 1001/cal/a.ics. Error: invalid date or time",
+            "Invalid address object found at 1001/book/a.vcf. Error: content line error",
+            "Panic: Invalid calendar timezone id",
+            "it may hold content",
+        ] {
+            assert!(log.contains(part), "no {part}: {log}");
+        }
+        for line in log.lines() {
+            let hidden = line.to_lowercase().contains("canary") || line.contains(&secret);
+            assert!(!hidden, "{line}");
+        }
+    }
+}
+
+/// What usually goes wrong for two people. Every text of them has the word canary. Returns the
+/// app token of the first
+async fn people_and_their_errors(setup: &Setup) -> String {
+    let (admin, public) = (socket(&setup.path("admin")), socket(&setup.path("public")));
+    let mut secrets = vec![];
+    for (id, name) in [("1001", "ann"), ("1002", "ben")] {
+        let account = format!("http://localhost/v1/accounts/{id}");
+        let named = format!(r#"{{"displayname": "Canary {name}"}}"#);
+        setup.call(&admin, Method::PUT, &account, &named).await;
+        let url = format!("{account}/app-tokens");
+        let phone = r#"{"name": "Phone of Canary"}"#;
+        let token = setup.call(&admin, Method::POST, &url, phone).await;
+        let token = token.text().await.unwrap();
+        let (_, rest) = token.split_once(r#""secret":""#).unwrap();
+        secrets.push(rest.split('"').next().unwrap().to_owned());
+        let edited = Command::new(env!("CARGO_BIN_EXE_rustical"))
+            .args(["principals", "edit", id, "--email"])
+            .arg(format!("canary.{name}@example.com"))
+            .env_clear()
+            .env("CONFIG_FILE", setup.path("none.toml"))
+            .env("RUSTICAL_DATA_STORE__SQLITE__DB_URL", setup.path("db"))
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(edited.success());
+    }
+
+    let call = async |user: usize, method: &str, path: &str, body: String, status: u16| {
+        let method = Method::from_bytes(method.as_bytes()).unwrap();
+        let answer = public
+            .request(method, format!("http://localhost{path}"))
+            .basic_auth(["1001", "1002"][user], Some(&secrets[user]))
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{path} {body}");
+    };
+    let event = |uid: &str, lines: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+            DTSTAMP:20260101T000000Z\r\nSUMMARY:Canary\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let contact = |uid: &str, lines: &str| {
+        format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:{uid}\r\nFN:Canary\r\n{lines}\r\nEND:VCARD\r\n")
+    };
+    let cal = |name: &str| format!("/caldav/principal/1001/cal{name}");
+    let book = |name: &str| format!("/carddav/principal/1001/book{name}");
+    let shares = "/frontend/user/1001/calendar/cal/shares";
+    let named = |root: &str, ns: &str, kind: &str| {
+        format!(
+            r#"<D:{root} xmlns="{ns}" xmlns:D="DAV:"><D:set><D:prop>{kind}<D:displayname>Canary</D:displayname></D:prop></D:set></D:{root}>"#
+        )
+    };
+    let caldav = "urn:ietf:params:xml:ns:caldav";
+    let mkcalendar = named("mkcalendar", caldav, "").replace("D:mkcalendar", "mkcalendar");
+    let kind = "<D:resourcetype><D:collection/><addressbook/></D:resourcetype>";
+    let mkcol = named("mkcol", "urn:ietf:params:xml:ns:carddav", kind);
+    let start = "DTSTART:20260101T100000Z";
+    let form = |typed: &str| format!("sharee={typed}&access=read");
+    let zone =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nX-WR-TIMEZONE:Canary\r\nEND:VCALENDAR\r\n";
+    for (method, path, body, status) in [
+        ("MKCALENDAR", cal(""), mkcalendar.clone(), 201),
+        ("MKCALENDAR", cal(""), mkcalendar, 405),
+        ("MKCOL", book(""), mkcol.clone(), 201),
+        ("MKCOL", book(""), mkcol, 405),
+        (
+            "PROPPATCH",
+            cal(""),
+            named("propertyupdate", caldav, ""),
+            207,
+        ),
+        ("PROPPATCH", cal(""), "<Canary>".to_owned(), 422),
+        ("PROPFIND", cal(""), "<Canary/>".to_owned(), 422),
+        ("REPORT", cal(""), "<Canary/>".to_owned(), 400),
+        // Events
+        ("PUT", cal("/a.ics"), event("a", start), 201),
+        ("PUT", cal("/b.ics"), event("a", start), 409),
+        ("PUT", cal("/c.ics"), "Canary".to_owned(), 403),
+        ("PUT", cal("/c.ics"), event("c", "DTSTART:Canary"), 403),
+        (
+            "PUT",
+            cal("/c.ics"),
+            event("c", "DTSTART;TZID=Canary:20260101T100000"),
+            403,
+        ),
+        (
+            "PUT",
+            cal("/c.ics"),
+            event("c", &format!("{start}\r\nDURATION:Canary")),
+            403,
+        ),
+        (
+            "PUT",
+            cal("/c.ics"),
+            event("c", &format!("{start}\r\nRRULE:FREQ=Canary")),
+            403,
+        ),
+        (
+            "PUT",
+            cal("/c.ics"),
+            // The parser panics and quotes this
+            event(
+                "c",
+                &format!("{start}\r\nRDATE;VALUE=PERIOD:20260101T100000Z/Canary"),
+            ),
+            500,
+        ),
+        (
+            "PUT",
+            cal("/c.ics"),
+            event("c", &format!("{start}\r\nBEGIN:Canary\r\nEND:Canary")),
+            403,
+        ),
+        ("IMPORT", cal("2"), event("c", "DTSTART:Canary"), 400),
+        ("IMPORT", cal("2"), zone.to_owned(), 500),
+        // Contacts
+        ("PUT", book("/a.vcf"), contact("a", "TEL:Canary"), 201),
+        ("PUT", book("/b.vcf"), contact("b", "Canary"), 400),
+        ("PUT", book("/b.vcf"), contact("b", "BDAY:Canary"), 400),
+        ("IMPORT", book("2"), contact("b", "Canary"), 400),
+        // Shares
+        (
+            "POST",
+            format!("{shares}/preview"),
+            form("canary.ben%40example.com"),
+            200,
+        ),
+        (
+            "POST",
+            format!("{shares}/preview"),
+            form("canary.nobody%40example.com"),
+            200,
+        ),
+        (
+            "POST",
+            format!("{shares}/add"),
+            form("canary.ben%40example.com"),
+            200,
+        ),
+        (
+            "POST",
+            format!("{shares}/add"),
+            form("canary.nobody%40example.com"),
+            200,
+        ),
+        (
+            "POST",
+            format!("{shares}/add"),
+            form("canary.ann%40example.com"),
+            200,
+        ),
+        ("GET", format!("{shares}?typed=canary"), String::new(), 200),
+        // Signing in
+        (
+            "POST",
+            "/frontend/login".to_owned(),
+            "username=1001&password=canary".to_owned(),
+            401,
+        ),
+        (
+            "POST",
+            "/frontend/login".to_owned(),
+            "username=canary.ann%40example.com&password=canary".to_owned(),
+            401,
+        ),
+        (
+            "GET",
+            "/frontend/login?redirect_uri=canary".to_owned(),
+            String::new(),
+            200,
+        ),
+        (
+            "POST",
+            "/index.php/login/v2/flow/x".to_owned(),
+            "app_name=Canary".to_owned(),
+            404,
+        ),
+    ] {
+        call(0, method, &path, body, status).await;
+    }
+    let shared = "/caldav/principal/1002/cal_shared_by_1001/c.ics".to_owned();
+    let view = "kind=calendar&home=1002&name=cal_shared_by_1001&displayname=Canary";
+    let view_path = "/frontend/user/1002/sharing/view".to_owned();
+    for (method, path, body, status) in [
+        ("PUT", shared, event("c", start), 403),
+        ("POST", view_path, view.to_owned(), 200),
+    ] {
+        call(1, method, &path, body, status).await;
+    }
+    let wrong = public
+        .get(format!("http://localhost{}", cal("")))
+        .basic_auth("canary.ann@example.com", Some("canary"));
+    let status = wrong.send().await.unwrap().status();
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    secrets.swap_remove(0)
 }
 
 /// The command line writes only what it was asked to, however long somebody types the password

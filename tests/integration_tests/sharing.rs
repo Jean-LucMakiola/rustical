@@ -2478,7 +2478,7 @@ impl std::io::Write for Log {
 #[rstest]
 #[tokio::test]
 async fn test_the_log_has_no_content_and_no_credentials() {
-    let (_context, app) = setup().await;
+    let (context, app) = setup().await;
     let log = Log::default();
     let writer = log.clone();
     let _guard = tracing::subscriber::set_default(
@@ -2500,7 +2500,16 @@ async fn test_the_log_has_no_content_and_no_credentials() {
     log.0.lock().unwrap().clear();
     put(&format!("{OWN_CAL}/x.ics"), USER).await;
     put(&format!("{TEAM_CAL}/x.ics"), ERIN).await;
+    for principal in ["user", "bob"] {
+        context
+            .principal_store
+            .set_principal_email(principal, Some("canary@example.com"))
+            .await
+            .unwrap();
+    }
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("moved from principal user to bob"), "{log}");
+    assert!(!log.contains("canary@"), "{log}");
     assert_eq!(log.matches("invalid calendar data").count(), 2, "{log}");
     assert!(log.contains("put_event{"), "{log}");
     assert!(!log.contains("Secret plan"), "{log}");

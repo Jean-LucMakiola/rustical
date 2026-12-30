@@ -161,8 +161,7 @@ cannot be told that a share ended.
 ## Log
 
 Nothing of an object, no credentials and no headers go into the log, also not for refused requests.
-New `#[instrument]` attributes need `skip` for bodies, headers and objects
-(`test_the_log_has_no_content_and_no_credentials`).
+See [Debugging](debugging.md#what-is-in-the-log).
 
 ## Web pages
 

@@ -62,9 +62,12 @@ impl rustical_xml::ValueDeserialize for CalendarObjectType {
     }
 }
 
-#[derive(Debug, Clone)]
+// `Debug` ends up in the log
+#[derive(derive_more::Debug, Clone)]
 pub struct CalendarObject {
+    #[debug(skip)]
     inner: IcalCalendarObject,
+    #[debug(skip)]
     ics: OnceLock<String>,
 }
 
