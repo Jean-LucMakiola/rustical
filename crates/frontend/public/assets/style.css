@@ -217,6 +217,12 @@ h1, h2, h3 {
   color: var(--text);
 }
 
+/* Names of people: however long, what follows them, such as the id, stays visible */
+bdi {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .shrink-cell {
   display: block;
   overflow: hidden;
@@ -306,7 +312,8 @@ ul.collection-list {
       z-index: 1;
       pointer-events: none;
       display: grid;
-      grid-template-columns: 1fr 1em;
+      /* A long name may not widen the column: the card would cut off the end of all lines */
+      grid-template-columns: minmax(0, 1fr) 1em;
       grid-template-areas:
         ".           color-chip"
         "title       color-chip"
@@ -323,6 +330,10 @@ ul.collection-list {
       button, a {
         pointer-events: all;
         position: relative;
+      }
+
+      .title, .description {
+        overflow-wrap: anywhere;
       }
 
       .title {

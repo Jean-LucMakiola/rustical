@@ -2066,6 +2066,17 @@ mod frontend {
                 assert!(page.body.contains(&text), "no {text}: {}", page.body);
             }
         }
+
+        // Nor may a long name without places to wrap push the id out of the visible part
+        let css = ok(&app, "GET", "/frontend/assets/style.css", BOB, "").await;
+        let css = css.body.split_whitespace().collect::<Vec<_>>().join(" ");
+        for rule in [
+            "bdi { overflow-wrap: anywhere; white-space: normal; }",
+            ".title, .description { overflow-wrap: anywhere; }",
+            "grid-template-columns: minmax(0, 1fr) 1em;",
+        ] {
+            assert!(css.contains(rule), "no {rule}");
+        }
     }
 
     #[rstest]

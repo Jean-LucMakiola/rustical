@@ -40,8 +40,9 @@ only have through a share.
 
 The pages about sharing show users and groups with their display name, or with their id if they have
 none. Wherever it matters who somebody is, the id stands next to the name: several users can have the
-same name, and at many identity providers everyone chooses their own. Apps get the owner of a shared collection as an address (`DAV:owner`) and can read the display
-name there. Whether they show it depends on the app.
+same name, and at many identity providers everyone chooses their own. Apps get the owner of a shared
+collection as an address (`DAV:owner`) and can read the display name there. Whether they show it
+depends on the app.
 
 A new name is not pushed to devices, and it does not count as a change of the collection. A page has it
 when it is loaded again, an app when it asks for the owner again, usually with the next refresh of
